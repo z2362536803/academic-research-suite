@@ -147,13 +147,13 @@ def check_git_tracked_paths(repo_root: str, errors: list[str]) -> None:
         if not raw_item:
             continue
         rel = raw_item.decode("utf-8", errors="surrogateescape").replace("\\", "/")
-        parts = rel.split("/")
-        base = parts[-1]
+        parts_low = [part.lower() for part in rel.split("/")]
+        base_low = parts_low[-1]
         if (
-            base == ".env"
-            or (base.startswith(".env.") and base != ".env.example")
-            or parts[0] in (".upstream", "logs", ".venv")
-            or "__pycache__" in parts
+            base_low == ".env"
+            or (base_low.startswith(".env.") and base_low != ".env.example")
+            or parts_low[0] in (".upstream", "logs", ".venv")
+            or "__pycache__" in parts_low
         ):
             errors.append(f"Forbidden git-tracked path: {rel}")
 
