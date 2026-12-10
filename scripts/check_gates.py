@@ -5,21 +5,32 @@ from __future__ import annotations
 
 import argparse
 import ast
-import ctypes
+import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 
-UTF8_BOM = b"\xef\xbb\xbf"
-FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
-INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
-SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-ALLOWED_PLUGIN_KEYS = frozenset({"name", "displayName", "version", "description", "logo",
-                                 "suggestedPrompts", "author", "homepage", "repository", "disabled"})
+
+def _load_payload_policy():
+    policy_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "payload_policy.py")
+    spec = importlib.util.spec_from_file_location("payload_policy", policy_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Cannot load payload_policy.py from {policy_path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+policy = _load_payload_policy()
+
+ALLOWED_PLUGIN_KEYS = frozenset({
+    "name", "displayName", "version", "description", "logo",
+    "suggestedPrompts", "author", "homepage", "repository", "disabled",
+})
 REQUIRED_REPO_FILES = (".gitignore", ".env.example", "AGENTS.md", "CLAUDE.md", "THIRD_PARTY.md")
 REQUIRED_GITIGNORE = ("logs/", ".env", ".venv/", ".upstream/", "__pycache__/")
-JUNK_PY_NAMES = frozenset({"utils.py", "helpers.py", "common.py", "misc.py"})
 SKIP_REPO_DIRS = frozenset({".git", "logs", ".venv", ".upstream", "__pycache__"})
 MINERU_ASSIGN_RE = re.compile(r"MINERU_API_TOKEN" r"\s*=")
 SECRET_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -29,60 +40,6 @@ SECRET_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("github_fine_pat", re.compile(r"(?<![A-Za-z0-9_-])github_pat_[A-Za-z0-9_]{20,}")),
     ("jwt_token", re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
 )
-_GET_ATTRS = ctypes.WinDLL("kernel32", use_last_error=True).GetFileAttributesW if os.name == "nt" else None
-if _GET_ATTRS is not None:
-    _GET_ATTRS.argtypes, _GET_ATTRS.restype = [ctypes.c_wchar_p], ctypes.c_uint32
-
-
-def inspect_path(path: str) -> tuple[bool, bool]:
-    if os.name == "nt" and _GET_ATTRS is not None:
-        attrs = _GET_ATTRS(path)
-        if attrs == INVALID_FILE_ATTRIBUTES:
-            err = ctypes.get_last_error()
-            if err in (2, 3):
-                return False, bool(os.path.islink(path))
-            raise OSError(err, f"GetFileAttributesW failed for {path} (winerr={err})")
-        return True, bool(attrs & FILE_ATTRIBUTE_REPARSE_POINT) or os.path.islink(path)
-    return (True, True) if os.path.islink(path) else (os.path.lexists(path), False)
-
-
-def check_ancestors_no_reparse(path: str, errors: list[str]) -> bool:
-    cur = abs_p = os.path.abspath(path)
-    chain: list[str] = []
-    while cur:
-        chain.append(cur)
-        parent = os.path.dirname(cur)
-        cur = "" if parent == cur else parent
-    exists_leaf = False
-    for item in reversed(chain):
-        try:
-            exists, is_rep = inspect_path(item)
-        except OSError as exc:
-            errors.append(str(exc))
-            return False
-        if is_rep:
-            errors.append(f"Reparse point or symlink rejected: {item}")
-            return False
-        if item == abs_p:
-            exists_leaf = exists
-    return exists_leaf
-
-
-def read_utf8_no_bom(path: str, label: str, errors: list[str]) -> str | None:
-    try:
-        with open(path, "rb") as fh:
-            raw = fh.read()
-    except OSError as exc:
-        errors.append(f"Cannot read {label}: {exc}")
-        return None
-    if raw.startswith(UTF8_BOM):
-        errors.append(f"UTF-8 BOM not allowed: {label}")
-        return None
-    try:
-        return raw.decode("utf-8")
-    except UnicodeDecodeError:
-        errors.append(f"Invalid UTF-8 encoding: {label}")
-        return None
 
 
 def is_placeholder(value: str) -> bool:
@@ -90,8 +47,10 @@ def is_placeholder(value: str) -> bool:
     if not s or (s.startswith("<") and s.endswith(">") and len(s) >= 2):
         return True
     low = s.lower()
-    return ("placeholder" in low or "change_me" in low or "changeme" in low
-            or bool(re.search(r"your_[a-z0-9_]*_here", s, re.IGNORECASE)))
+    return (
+        "placeholder" in low or "change_me" in low or "changeme" in low
+        or bool(re.search(r"your_[a-z0-9_]*_here", s, re.IGNORECASE))
+    )
 
 
 def scan_line_for_secrets(line: str, rel_path: str, line_no: int, errors: list[str]) -> None:
@@ -117,124 +76,145 @@ def scan_line_for_secrets(line: str, rel_path: str, line_no: int, errors: list[s
                 errors.append(f"Secret leak detected: {rel_path}:{line_no} [{rule_name}]")
 
 
-def scan_file_for_secrets(path: str, rel_path: str, errors: list[str]) -> None:
+def check_text_and_scan_secrets(path: str, rel_path: str, errors: list[str]) -> str | None:
+    """Validate UTF-8, no BOM, no NUL, pure LF, then always scan for secrets."""
     try:
         with open(path, "rb") as fh:
             raw = fh.read()
     except OSError as exc:
-        errors.append(f"Cannot scan {rel_path}: {exc}")
-        return
+        errors.append(f"Cannot read {rel_path}: {exc}")
+        return None
+    bad_text = False
+    body = raw
+    if raw.startswith(policy.UTF8_BOM):
+        errors.append(f"UTF-8 BOM not allowed: {rel_path}")
+        bad_text = True
+        body = raw[len(policy.UTF8_BOM):]
     if b"\x00" in raw:
-        return
+        errors.append(f"NUL byte not allowed: {rel_path}")
+        bad_text = True
     try:
-        text = raw.decode("utf-8")
+        text = body.decode("utf-8")
     except UnicodeDecodeError:
-        return
+        errors.append(f"Invalid UTF-8 encoding: {rel_path}")
+        bad_text = True
+        text = body.decode("utf-8", errors="replace")
+    if "\r" in text:
+        errors.append(f"CR/CRLF line ending not allowed (LF required): {rel_path}")
+        bad_text = True
     for idx, line in enumerate(text.splitlines(), start=1):
         scan_line_for_secrets(line, rel_path, idx, errors)
+    return None if bad_text else text
 
 
-def scan_dir_safe(root: str, skip_names: frozenset[str], errors: list[str]) -> tuple[set[str], set[str]]:
-    rel_dirs: set[str] = set()
-    rel_files: set[str] = set()
+def validate_py_text(text: str, rel: str, errors: list[str]) -> None:
+    if os.path.basename(rel).lower() in policy.JUNK_PY_NAMES:
+        errors.append(f"Forbidden junk-drawer Python file: {rel}")
+    line_count = len(text.splitlines())
+    if line_count > 350:
+        errors.append(f"Python file exceeds 350 lines ({line_count}): {rel}")
+    try:
+        ast.parse(text, filename=rel)
+        compile(text, rel, "exec")
+    except (SyntaxError, ValueError) as exc:
+        lineno = getattr(exc, "lineno", "?")
+        msg = getattr(exc, "msg", str(exc))
+        errors.append(f"Python syntax/compile error in {rel}:{lineno}: {msg}")
 
-    def _walk(cur_abs: str, rel_prefix: str) -> None:
-        with os.scandir(cur_abs) as entries:
-            for entry in sorted(entries, key=lambda e: e.name):
-                if entry.name in skip_names:
-                    continue
-                exists, is_rep = inspect_path(entry.path)
-                if is_rep or not exists:
-                    errors.append(f"Reparse point or invalid entry rejected: {entry.path}")
-                    continue
-                rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
-                if entry.is_dir(follow_symlinks=False):
-                    rel_dirs.add(rel)
-                    _walk(entry.path, rel)
-                elif entry.is_file(follow_symlinks=False):
-                    rel_files.add(rel)
-                else:
-                    errors.append(f"Unsupported entry: {rel}")
 
-    _walk(root, "")
-    return rel_dirs, rel_files
+def check_git_tracked_paths(repo_root: str, errors: list[str]) -> None:
+    git_entry = os.path.join(repo_root, ".git")
+    try:
+        exists, is_rep, _ = policy.inspect_path(git_entry)
+    except OSError as exc:
+        errors.append(str(exc))
+        return
+    if is_rep:
+        errors.append(f"Reparse point or symlink rejected: {git_entry}")
+        return
+    if not exists:
+        return
+    proc = subprocess.run(
+        ["git", "-C", repo_root, "ls-files", "-z"],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.decode("utf-8", errors="replace").strip()
+        errors.append(f"git ls-files failed for {repo_root}: {detail}")
+        return
+    for raw_item in proc.stdout.split(b"\x00"):
+        if not raw_item:
+            continue
+        rel = raw_item.decode("utf-8", errors="surrogateescape").replace("\\", "/")
+        parts = rel.split("/")
+        base = parts[-1]
+        if (
+            base == ".env"
+            or (base.startswith(".env.") and base != ".env.example")
+            or parts[0] in (".upstream", "logs", ".venv")
+            or "__pycache__" in parts
+        ):
+            errors.append(f"Forbidden git-tracked path: {rel}")
 
 
 def check_repo_root(repo_root: str, errors: list[str]) -> None:
-    if not check_ancestors_no_reparse(repo_root, errors) or not os.path.isdir(repo_root):
+    try:
+        exists = policy.check_ancestors_no_reparse(repo_root)
+    except (ValueError, OSError) as exc:
+        errors.append(str(exc))
+        return
+    if not exists or not os.path.isdir(repo_root):
         errors.append(f"Invalid repo root directory: {repo_root}")
         return
-    valid_req: set[str] = set()
+
     for fname in REQUIRED_REPO_FILES:
         fpath = os.path.join(repo_root, fname)
-        exists, is_rep = inspect_path(fpath)
+        exists, is_rep, _ = policy.inspect_path(fpath)
         if is_rep or not exists or not os.path.isfile(fpath):
             errors.append(f"Missing required repository file: {fname}")
-        else:
-            valid_req.add(fname)
-    errors.extend(f"Forbidden repository entry: {item}" for item in ("examples", "pyproject.toml", "uv.lock", ".venv")
-                  if os.path.lexists(os.path.join(repo_root, item)))
-    req_contents = {
-        fname: read_utf8_no_bom(os.path.join(repo_root, fname), fname, errors)
-        for fname in (".gitignore", "CLAUDE.md", "AGENTS.md")
-        if fname in valid_req
-    }
-    if (gi := req_contents.get(".gitignore")) is not None:
+    for item in ("examples", "pyproject.toml", "uv.lock", ".venv"):
+        if os.path.lexists(os.path.join(repo_root, item)):
+            errors.append(f"Forbidden repository entry: {item}")
+
+    check_git_tracked_paths(repo_root, errors)
+    _, repo_files = policy.scan_tree_safe(repo_root, SKIP_REPO_DIRS, reject_hidden=False, errors=errors)
+    texts: dict[str, str] = {}
+    for rel in sorted(repo_files):
+        txt = check_text_and_scan_secrets(os.path.join(repo_root, *rel.split("/")), rel, errors)
+        if txt is not None:
+            texts[rel] = txt
+
+    if (gi := texts.get(".gitignore")) is not None:
         entries = {ln.strip() for ln in gi.splitlines() if ln.strip() and not ln.lstrip().startswith("#")}
         errors.extend(f".gitignore missing required entry: {req}" for req in REQUIRED_GITIGNORE if req not in entries)
-    if (claude := req_contents.get("CLAUDE.md")) is not None and claude.strip() != "@AGENTS.md":
+    if (claude := texts.get("CLAUDE.md")) is not None and claude.strip() != "@AGENTS.md":
         errors.append("CLAUDE.md must contain strictly '@AGENTS.md'")
-    if (agents := req_contents.get("AGENTS.md")) is not None and len(agents.splitlines()) > 100:
+    if (agents := texts.get("AGENTS.md")) is not None and len(agents.splitlines()) > 100:
         errors.append(f"AGENTS.md exceeds 100 lines ({len(agents.splitlines())})")
-    for top_dir in ("scripts", "tests"):
-        base_dir = os.path.join(repo_root, top_dir)
-        exists, is_rep = inspect_path(base_dir)
+
+    for top_dir in ("scripts", "tests", "plugin/tools"):
+        base_dir = os.path.join(repo_root, *top_dir.split("/"))
+        exists, is_rep, _ = policy.inspect_path(base_dir)
         if is_rep:
             errors.append(f"Reparse point or symlink rejected: {base_dir}")
         if is_rep or not exists or not os.path.isdir(base_dir):
             continue
-        _, py_files = scan_dir_safe(base_dir, frozenset({"__pycache__"}), errors)
+        _, py_files = policy.scan_tree_safe(base_dir, frozenset({"__pycache__"}), errors=errors)
         for rel_sub in sorted(f for f in py_files if f.endswith(".py")):
             rel = f"{top_dir}/{rel_sub}"
-            if os.path.basename(rel).lower() in JUNK_PY_NAMES:
-                errors.append(f"Forbidden junk-drawer Python file: {rel}")
-            if (py_text := read_utf8_no_bom(os.path.join(base_dir, *rel_sub.split("/")), rel, errors)) is None:
-                continue
-            if len(py_text.splitlines()) > 350:
-                errors.append(f"Python file exceeds 350 lines ({len(py_text.splitlines())}): {rel}")
-            try:
-                ast.parse(py_text, filename=rel)
-            except SyntaxError as exc:
-                errors.append(f"Python syntax error in {rel}:{exc.lineno}: {exc.msg}")
-    _, repo_files = scan_dir_safe(repo_root, SKIP_REPO_DIRS, errors)
-    for rel in sorted(repo_files):
-        scan_file_for_secrets(os.path.join(repo_root, *rel.split("/")), rel, errors)
+            if rel in texts:
+                validate_py_text(texts[rel], rel, errors)
+            elif rel not in repo_files:
+                if (txt := check_text_and_scan_secrets(os.path.join(base_dir, *rel_sub.split("/")), rel, errors)) is not None:
+                    validate_py_text(txt, rel, errors)
 
 
-def _no_dup_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    obj: dict[str, object] = {}
-    for key, val in pairs:
-        if key in obj:
-            raise ValueError(f"Duplicate JSON key: {key}")
-        obj[key] = val
-    return obj
-
-
-def _reject_const(val: str) -> object:
-    raise ValueError(f"Non-standard JSON constant not allowed: {val}")
-
-
-def validate_plugin_json(path: str, errors: list[str]) -> None:
-    text = read_utf8_no_bom(path, "plugin.json", errors)
-    if text is None:
-        return
+def validate_plugin_json_text(text: str, errors: list[str]) -> None:
     try:
-        data = json.loads(text, object_pairs_hook=_no_dup_pairs, parse_constant=_reject_const)
-    except (json.JSONDecodeError, ValueError) as exc:
-        errors.append(f"Invalid plugin.json: {exc}")
-        return
-    if not isinstance(data, dict):
-        errors.append("plugin.json top-level must be a JSON object")
+        data = policy.parse_strict_json_object(text, "plugin.json")
+    except ValueError as exc:
+        errors.append(str(exc))
         return
     unknown = set(data.keys()) - ALLOWED_PLUGIN_KEYS
     if unknown:
@@ -251,11 +231,8 @@ def validate_plugin_json(path: str, errors: list[str]) -> None:
         errors.append("plugin.json 'disabled' must not be true or non-boolean")
 
 
-def validate_skill_md(path: str, rel_path: str, slug: str, errors: list[str]) -> None:
-    text = read_utf8_no_bom(path, rel_path, errors)
-    if text is None:
-        return
-    lines = text.replace("\r\n", "\n").split("\n")
+def validate_skill_md_text(text: str, rel_path: str, slug: str, errors: list[str]) -> None:
+    lines = text.split("\n")
     close_idx = next((i for i in range(1, len(lines)) if lines[i] == "---"), -1) if lines and lines[0] == "---" else -1
     if close_idx == -1:
         errors.append(f"{rel_path}: missing or unclosed frontmatter '---'")
@@ -285,45 +262,34 @@ def validate_skill_md(path: str, rel_path: str, slug: str, errors: list[str]) ->
             decoded = None
         if not isinstance(decoded, str) or not decoded.strip() or "# TODO" in decoded:
             errors.append(f"{rel_path}: invalid or placeholder description")
-    if not "\n".join(lines[close_idx + 1 :]).strip():
+    if not "\n".join(lines[close_idx + 1:]).strip():
         errors.append(f"{rel_path}: markdown body must be non-empty")
 
 
 def check_plugin_dir(plugin_dir: str, errors: list[str]) -> None:
-    if not check_ancestors_no_reparse(plugin_dir, errors) or not os.path.isdir(plugin_dir):
-        errors.append(f"Invalid plugin directory: {plugin_dir}")
-        return
-    rel_dirs, rel_files = scan_dir_safe(plugin_dir, frozenset(), errors)
-    expected_dirs: set[str] = set()
-    skill_files: list[tuple[str, str]] = []
+    _, rel_files = policy.validate_plugin_layout(plugin_dir, errors)
     for rel in sorted(rel_files):
-        parts = rel.split("/")
-        if any(p.startswith(".") or p == "__pycache__" for p in parts):
-            errors.append(f"Hidden or cache entry not allowed in plugin: {rel}")
-        elif rel in ("plugin.json", "README.md"):
+        fpath = os.path.join(plugin_dir, *rel.split("/"))
+        text = check_text_and_scan_secrets(fpath, rel, errors)
+        if text is None:
             continue
-        elif len(parts) == 3 and parts[0] == "skills" and parts[2] == "SKILL.md" and SLUG_RE.fullmatch(parts[1]):
-            expected_dirs.update(("skills", f"skills/{parts[1]}"))
-            skill_files.append((rel, parts[1]))
-        else:
-            errors.append(f"Unwhitelisted file in plugin: {rel}")
-    errors.extend(f"Missing required plugin file: {req}" for req in ("plugin.json", "README.md", "skills/research-workflow/SKILL.md")
-                  if req not in rel_files)
-    errors.extend(f"Extra or empty directory not allowed in plugin: {d}" for d in sorted(rel_dirs - expected_dirs))
-    if "plugin.json" in rel_files:
-        validate_plugin_json(os.path.join(plugin_dir, "plugin.json"), errors)
-    if "README.md" in rel_files:
-        readme = read_utf8_no_bom(os.path.join(plugin_dir, "README.md"), "README.md", errors)
-        if readme is not None and not readme.strip():
-            errors.append("README.md must be non-empty")
-    for rel, slug in skill_files:
-        validate_skill_md(os.path.join(plugin_dir, *rel.split("/")), rel, slug, errors)
-    for rel in sorted(rel_files):
-        scan_file_for_secrets(os.path.join(plugin_dir, *rel.split("/")), rel, errors)
+        parts = rel.split("/")
+        if rel == "plugin.json":
+            validate_plugin_json_text(text, errors)
+        elif rel == "README.md":
+            if not text.strip():
+                errors.append("README.md must be non-empty")
+        elif len(parts) == 2 and parts[0] == "tools" and parts[1].endswith(".py"):
+            validate_py_text(text, rel, errors)
+        elif len(parts) == 3 and parts[0] == "skills" and parts[2] == "SKILL.md":
+            validate_skill_md_text(text, rel, parts[1], errors)
+        elif len(parts) == 4 and parts[0] == "skills" and parts[2] == "references":
+            if not text.strip():
+                errors.append(f"{rel}: reference markdown must be non-empty")
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Validate M0 repo and plugin gates.")
+    parser = argparse.ArgumentParser(description="Validate M1 repo and plugin gates.")
     parser.add_argument("--repo-root")
     parser.add_argument("--plugin-dir")
     args = parser.parse_args(argv)
