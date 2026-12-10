@@ -28,7 +28,8 @@ description: "通过 D 盘已验证的 ego-lite 文献下载层（lit-fetch.mjs 
 - `perPublisherCircuitBreak = 2`：同一出版社连续失败 2 次立即熔断本批该社剩余篇目（标记 `publisher_circuit_broken`），单篇失败不阻断其他出版社。
 - **批跑无交互暂停与认证墙处置**：`ego-browser nodejs -e "await import('file:///D:/ego-skills/lit-fetch.mjs')"` 一旦启动，受保护桥脚本会顺序跑完批循环并在批末自动关闭其 `TaskSpace`，**无法在批循环中途交互式暂停**。遇到 OTP / CAPTCHA / WebVPN 登录墙时，**严禁**高频重试、换出口 IP 或修改指纹规避拦截，必须按以下规程操作：
   1. **登录态不确定时先探针**：机构或 WebVPN 登录态不确定时，先用单篇批次（`maxBatch = 1`）探针运行，或先打开受监督的 `ego-browser` `TaskSpace` 确认已有效登录，再执行多篇批下载。
-  2. **批中遇墙止损并切受监督单篇**：批跑途中遇到 OTP / CAPTCHA / WebVPN 登录墙时，立即终止批进程（或依赖 `perPublisherCircuitBreak = 2` 自动熔断兜底），切换为保留页面的受监督单篇 `ego-browser` `TaskSpace` 交由用户手工认证；**仅在用户完成认证后**，才恢复后续批下载。
+  2. **批中遇墙止损并切受监督单篇**：批跑途中遇到阻塞浏览器的 OTP / CAPTCHA / WebVPN 登录墙时，立即终止批进程并切换为保留页面的受监督单篇 `ego-browser` `TaskSpace` 交由用户手工认证；若当前没有阻塞浏览器的认证墙，优先让 `perPublisherCircuitBreak = 2` 正常结束本批，确保 `D:\ego-skills\quota-ledger.json` 干净写回。**仅在用户完成认证后**，才恢复后续批下载。
+  3. **中途终止批进程后的每日配额扣减（防止漏记）**：`lit-fetch.mjs` 仅在批循环内存中计数，并在循环正常结束后才持久化写入 `D:\ego-skills\quota-ledger.json`；中途强杀批进程会跳过本次先前已落盘篇目的配额写回。凡因认证墙在中途终止批进程，必须在恢复前统计该次中断运行已保存的 PDF 篇数 `saved_in_killed_run`（依据控制台 `[i/n] ... -> success|unverified` 输出行或 `D:\ego-skills\downloads` 中新生成文件计数），并在该自然日剩余时间内将 `D:\ego-skills\lit-fetch.input.json` 的 `dailyQuota` 下调为 `max(0, 30 - ledger[today] - saved_in_killed_run)`（即从当日剩余可用额度中扣减 `saved_in_killed_run`）。**严禁**手动修改 `D:\ego-skills\quota-ledger.json`。
 
 ## 串行执行与交接规程
 
@@ -42,7 +43,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 2. **独立只读 `verify_pdf.py` 双字段验真**：`D:\ego-skills\ego-literature-download\scripts\verify_pdf.py` 内部采用 `any(matches)` 判定 `matched`，而 `lit-fetch.mjs` 会把 `matched` 映射为 `file_status: "success"` 且其汇总结果 JSON 仅暴露 `title_match`、未暴露 `doi_match`。因此仅凭 `file_status == "success"` 可能在 `title_match == true` 但 `doi_match == false` 时发生误放行。交接给 MinerU 前，必须**直接复用只读 `verify_pdf.py` 输出（严禁修改 `D:\ego-skills` 下任何文件）**独立核验：
 
 ```powershell
-& 'D:\ego-skills\.venv\Scripts\python.exe' 'D:\ego-skills\ego-literature-download\scripts\verify_pdf.py' '<pdf_path>' --doi '<doi>' --title '<full_title>'
+& 'D:\ego-skills\.venv\Scripts\python.exe' -I -B 'D:\ego-skills\ego-literature-download\scripts\verify_pdf.py' '<pdf_path>' --doi '<doi>' --title '<full_title>'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 

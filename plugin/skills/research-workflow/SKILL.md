@@ -23,7 +23,7 @@ description: "M1 学术科研工作流统一路由入口：根据用户科研需
 - **第一前置条件与独立双字段复核**：仅允许批汇总结果 `file_status == "success"` 的条目进入复核；由于 `D:\ego-skills\ego-literature-download\scripts\verify_pdf.py` 内部采用 `any(matches)` 判定 `matched` 且 `lit-fetch.mjs` 结果 JSON 仅暴露 `title_match`、未暴露 `doi_match`，`file_status == "success"` 可能在 `title_match == true` 而 `doi_match == false` 时出现。因此传入 `tools/mineru_cloud.py` 前，**必须在保留 `D:\ego-skills` 严格只读（不修改其中任何文件）的前提下**，直接运行以下命令并复用其只读输出：
 
 ```powershell
-& 'D:\ego-skills\.venv\Scripts\python.exe' 'D:\ego-skills\ego-literature-download\scripts\verify_pdf.py' '<pdf_path>' --doi '<doi>' --title '<full_title>'
+& 'D:\ego-skills\.venv\Scripts\python.exe' -I -B 'D:\ego-skills\ego-literature-download\scripts\verify_pdf.py' '<pdf_path>' --doi '<doi>' --title '<full_title>'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 

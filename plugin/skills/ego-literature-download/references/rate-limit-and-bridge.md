@@ -44,7 +44,7 @@
 > `D:\ego-skills\ego-literature-download\scripts\verify_pdf.py` 内部采用 `any(matches)` 判定 `matched`，且 `lit-fetch.mjs` 将 `matched` 映射为 `file_status: "success"` 时，其汇总 JSON 仅暴露 `title_match` 而不暴露 `doi_match`。因此 `file_status == "success"` 仅作为**第一前置条件**，不能排除 `title_match == true` 而 `doi_match == false` 的情况。
 > 传入 `tools/mineru_cloud.py` 前，**严禁修改 `D:\ego-skills` 内任何文件**，必须直接以只读方式调用并检查返回 JSON：
 > ```powershell
-> & 'D:\ego-skills\.venv\Scripts\python.exe' 'D:\ego-skills\ego-literature-download\scripts\verify_pdf.py' '<pdf_path>' --doi '<doi>' --title '<full_title>'
+> & 'D:\ego-skills\.venv\Scripts\python.exe' -I -B 'D:\ego-skills\ego-literature-download\scripts\verify_pdf.py' '<pdf_path>' --doi '<doi>' --title '<full_title>'
 > ```
 > - **有 DOI 论文**：必须同时确认 `doi_match == true` **且** `title_match == true` 后才允许上传 MinerU。
 > - **单字段命中**：若仅 `title_match == true` 且 `doi_match == false`（或反之），**必须视作 `unverified` 并立即停止**，经人工视觉核对与用户明确确认后才可上传 MinerU。
@@ -80,4 +80,5 @@
 - **不可中途交互暂停**：一旦启动 `ego-browser nodejs -e "await import('file:///D:/ego-skills/lit-fetch.mjs')"`，受保护桥脚本会顺序执行其批循环并在批末自动关闭其 `TaskSpace`，**不支持**在批循环中途暂停并把同一批跑 `TaskSpace` 留给用户交互。
 - **操作规程**：
   1. **登录态不确定时先探针**：机构或 WebVPN 登录态不确定时，先以单篇批次（`maxBatch = 1`）做探针运行，或先打开受监督的 `ego-browser` `TaskSpace` 确认当前处于有效登录态，然后再启动多篇批下载。
-  2. **批中遇墙止损并切换受监督单篇**：批跑途中若遇到 OTP、CAPTCHA 或 WebVPN 登录墙，应立即终止批进程（或以 `perPublisherCircuitBreak = 2` 作为自动熔断兜底），并切换到**受监督的单篇 `ego-browser` `TaskSpace`** 保留页面交由用户人工处理；仅在用户完成认证并确认登录态恢复后，才恢复后续批下载。
+  2. **批中遇墙止损并切换受监督单篇**：批跑途中若遇到阻塞浏览器的 OTP、CAPTCHA 或 WebVPN 登录墙，应立即终止批进程，并切换到**受监督的单篇 `ego-browser` `TaskSpace`** 保留页面交由用户人工处理；若当前没有阻塞浏览器的认证墙，优先让 `perPublisherCircuitBreak = 2` 正常结束本批，确保 `D:\ego-skills\quota-ledger.json` 正常写入落盘。仅在用户完成认证并确认登录态恢复后，才恢复后续批下载。
+  3. **中途终止批进程后的每日配额扣减（防止漏记）**：`lit-fetch.mjs` 仅在批循环内存中累计配额，并在循环正常结束后才持久化写入 `D:\ego-skills\quota-ledger.json`；中途强杀批进程会导致该次先前已保存的 PDF 漏记。凡因认证墙在中途终止批进程，必须统计该次中断运行中已保存的 PDF 篇数 `saved_in_killed_run`（依据控制台 `[i/n] ... -> success|unverified` 输出行或 `D:\ego-skills\downloads` 中新创建的 PDF 文件），并在该自然日剩余时间内将 `D:\ego-skills\lit-fetch.input.json` 中的 `dailyQuota` 下调为 `max(0, 30 - ledger[today] - saved_in_killed_run)`（等价于从当日剩余可用额度中扣减 `saved_in_killed_run`）。**严禁**手动编辑 `D:\ego-skills\quota-ledger.json`。
