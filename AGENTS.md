@@ -19,14 +19,14 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B -m unittest discover -s tests -v
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B scripts/deploy_plugin.py
+& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B scripts/deploy_plugin.py --target (Join-Path $env:TEMP 'ars-gate-dryrun\academic-research-suite')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 & 'C:\Users\Administrator\.local\bin\agy.exe' plugin validate plugin
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
-> 说明：`scripts/deploy_plugin.py` 默认仅作预览（dry-run），禁止在常规测试中传入 `--apply`。
+> 说明：`scripts/deploy_plugin.py` 默认仅作预览（dry-run），禁止在常规测试中传入 `--apply`；合并门禁中的预览目标必须使用隔离临时路径，严禁指向真实安装目录（真实安装目录仅留给终审发布阶段的显式 `--apply`）。
 
 ## 3. 目录分级与只读禁区
 
