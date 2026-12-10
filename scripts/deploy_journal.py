@@ -7,7 +7,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import tempfile
 import uuid
 
 
@@ -44,52 +43,46 @@ def _write_all(fd: int, payload: bytes) -> None:
 
 
 def list_candidate_bases(target_abs: str) -> list[str]:
-    """Return valid same-volume control/staging bases outside target_parent.
+    """Return the single deterministic same-volume control/staging base.
 
-    Order is deterministic: target grandparent first, then process TEMP fallback.
+    Target's grandparent directory is the only valid control base so concurrent
+    processes with different TEMP environments always share one lock and
+    transaction journal location. Returns [] when the grandparent is invalid
+    (volume root, missing, non-directory, reparse ancestor, different volume,
+    or same/inside target_parent).
     """
     policy.reject_unc_or_device_path(target_abs)
     abs_target = os.path.abspath(target_abs)
     target_parent = os.path.dirname(abs_target)
-    norm_parent = policy.norm_cmp(target_parent)
-
-    raw_candidates: list[str] = []
     grandparent = os.path.dirname(target_parent)
-    if grandparent and grandparent != target_parent:
-        raw_candidates.append(grandparent)
+    if not grandparent or grandparent == target_parent or os.path.dirname(grandparent) == grandparent:
+        return []
     try:
-        raw_candidates.append(os.path.abspath(tempfile.gettempdir()))
-    except OSError:
-        pass
-
-    valid: list[str] = []
-    seen: set[str] = set()
-    for cand in raw_candidates:
-        try:
-            norm_cand = policy.norm_cmp(cand)
-            if norm_cand in seen:
-                continue
-            if os.path.dirname(norm_cand) == norm_cand:
-                continue
-            if is_same_or_inside(norm_cand, norm_parent):
-                continue
-            if not policy.same_volume(cand, abs_target):
-                continue
-            if policy.check_ancestors_no_reparse(cand) and os.path.isdir(cand):
-                seen.add(norm_cand)
-                valid.append(cand)
-        except (ValueError, OSError):
-            continue
-    return valid
+        norm_parent = policy.norm_cmp(target_parent)
+        norm_gp = policy.norm_cmp(grandparent)
+        if os.path.dirname(norm_gp) == norm_gp:
+            return []
+        if is_same_or_inside(norm_gp, norm_parent):
+            return []
+        if not policy.check_ancestors_no_reparse(grandparent) or not os.path.isdir(grandparent):
+            return []
+        if not policy.same_volume(grandparent, abs_target):
+            return []
+        return [grandparent]
+    except (ValueError, OSError):
+        return []
 
 
 def select_stage_base(target_abs: str, candidate_bases: list[str] | None = None) -> str:
-    """Select the primary deterministic same-volume control/staging directory."""
+    """Select the deterministic same-volume control/staging directory (target grandparent)."""
     bases = list_candidate_bases(target_abs) if candidate_bases is None else list(candidate_bases)
     if bases:
         return bases[0]
     target_parent = os.path.dirname(os.path.abspath(target_abs))
-    raise ValueError(f"Cannot find safe staging directory on same volume outside {target_parent}")
+    raise ValueError(
+        f"Cannot find safe control directory on same volume outside {target_parent}: "
+        "target must sit >=2 directories below a volume root on a non-reparse path"
+    )
 
 
 def acquire_target_lock(stage_base: str, target_abs: str) -> tuple[str, str]:

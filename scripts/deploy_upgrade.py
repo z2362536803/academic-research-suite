@@ -313,6 +313,11 @@ def upgrade_target(
     try:
         txn_data["state"] = "backed_up"
         _write_txn(txn_file, txn_data)
+        post_rename_snapshot = verify_upgrade_ownership(backup_dir)
+        if post_rename_snapshot != initial_snapshot:
+            raise ValueError(
+                f"Target changed before swap ({_describe_snapshot_diff(initial_snapshot, post_rename_snapshot)})"
+            )
         _rename_with_retry(stage_dir, target_abs)
     except Exception as swap_exc:
         return _rollback_after_backup(

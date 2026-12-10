@@ -84,19 +84,21 @@ class TestM1UpgradeHardening(unittest.TestCase):
             src = root / "src_m1"
             m1.make_m1_plugin(src)
 
-            with mock.patch.object(journal_mod.tempfile, "gettempdir", return_value=str(temp_a)):
+            self.assertFalse(hasattr(journal_mod, "tempfile"))
+            env_a = {"TEMP": str(temp_a), "TMP": str(temp_a)}
+            env_b = {"TEMP": str(temp_b), "TMP": str(temp_b)}
+            with mock.patch.dict(os.environ, env_a):
                 bases_a = journal_mod.list_candidate_bases(str(tgt))
                 primary_a = journal_mod.select_stage_base(str(tgt), bases_a)
-            with mock.patch.object(journal_mod.tempfile, "gettempdir", return_value=str(temp_b)):
+            with mock.patch.dict(os.environ, env_b):
                 bases_b = journal_mod.list_candidate_bases(str(tgt))
                 primary_b = journal_mod.select_stage_base(str(tgt), bases_b)
 
+            self.assertEqual([Path(b) for b in bases_a], [cfg_dir])
+            self.assertEqual([Path(b) for b in bases_b], [cfg_dir])
             self.assertEqual(Path(primary_a), cfg_dir)
             self.assertEqual(Path(primary_b), cfg_dir)
-            self.assertEqual(Path(bases_a[1]), temp_a)
-            self.assertEqual(Path(bases_b[1]), temp_b)
 
-            env_b = {"TEMP": str(temp_b), "TMP": str(temp_b)}
             lock_path, token = journal_mod.acquire_target_lock(primary_a, str(tgt))
             try:
                 proc_locked = run_py_env(DEPLOY_PLUGIN, "--source", str(src), "--target", str(tgt), "--apply", extra_env=env_b)
@@ -105,19 +107,12 @@ class TestM1UpgradeHardening(unittest.TestCase):
             finally:
                 journal_mod.release_target_lock(lock_path, token)
 
-            txn_dir = _write_pending_txn(journal_mod, cfg_dir, "interrupted", tgt, "backed_up")
-            proc_blocked = run_py_env(DEPLOY_PLUGIN, "--source", str(src), "--target", str(tgt), "--apply", extra_env=env_b)
-            self.assertNotEqual(proc_blocked.returncode, 0)
-            self.assertIn("Unfinished upgrade transaction", proc_blocked.stderr)
-            self.assertFalse(tgt.exists())
-
-            (txn_dir / "txn.json").unlink()
-            (txn_dir / "backup").rmdir()
-            txn_dir.rmdir()
-            _write_pending_txn(journal_mod, temp_b, "fallback", tgt, "prepared")
-            proc_fb = run_py_env(DEPLOY_PLUGIN, "--source", str(src), "--target", str(tgt), "--apply", extra_env=env_b)
-            self.assertNotEqual(proc_fb.returncode, 0)
-            self.assertIn("Unfinished upgrade transaction", proc_fb.stderr)
+            _write_pending_txn(journal_mod, cfg_dir, "interrupted", tgt, "backed_up")
+            for env in (env_a, env_b):
+                proc_blocked = run_py_env(DEPLOY_PLUGIN, "--source", str(src), "--target", str(tgt), "--apply", extra_env=env)
+                self.assertNotEqual(proc_blocked.returncode, 0)
+                self.assertIn("Unfinished upgrade transaction", proc_blocked.stderr)
+                self.assertFalse(tgt.exists())
 
     def test_f1_skip_drive_root_grandparent_and_recheck_target_under_lock(self) -> None:
         deploy_mod = _load_mod("deploy_f1_recheck", DEPLOY_PLUGIN)
@@ -126,9 +121,12 @@ class TestM1UpgradeHardening(unittest.TestCase):
             root = Path(tmp)
             drive, _ = os.path.splitdrive(str(root))
             root_gp_target = os.path.join(drive + os.sep, "ars_nonexistent_parent_test", "academic-research-suite")
-            with mock.patch.object(journal_mod.tempfile, "gettempdir", return_value=str(root)):
+            with mock.patch.dict(os.environ, {"TEMP": str(root), "TMP": str(root)}):
                 bases = journal_mod.list_candidate_bases(root_gp_target)
-            self.assertEqual([Path(b) for b in bases], [root])
+                self.assertEqual(bases, [])
+                with self.assertRaises(ValueError) as ctx:
+                    journal_mod.select_stage_base(root_gp_target)
+            self.assertIn(">=2 directories below a volume root", str(ctx.exception))
 
             src, tgt = root / "src_m1", root / "dest" / "academic-research-suite"
             m1.make_m1_plugin(src)
