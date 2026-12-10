@@ -1,11 +1,11 @@
 {
   "name": "academic-research-suite",
   "displayName": "Academic Research Suite",
-  "version": "0.1.0",
-  "description": "面向学术科研场景的轻量插件套件（当前处于 M0 基础骨架阶段），提供统一的科研工作流入口，用于梳理文献检索、入库、精读与写作核验四阶段需求并明确各阶段能力边界；后续版本按需调用本地命令行工具，不挂载常驻服务。",
+  "version": "0.2.0",
+  "description": "面向学术科研场景的轻量插件套件（M1 阶段）：保持 0 常驻 MCP 服务，提供 5 个科研技能与纯标准库 MinerU 云端解析工具，按需串联本地文献检索、机构权限 PDF 下载、MinerU 转 Markdown 及 Zotero 本地读写闭环（M2 上游学术技能与 M3 全流程自动编排/双层引文核验暂未启用）。",
   "suggestedPrompts": [
-    "梳理我当前课题处于科研闭环的哪一阶段，并说明下一步建议",
-    "说明本插件在当前阶段与后续版本中各环节的能力边界",
-    "按检索、入库、精读与写作核验四阶段为我的研究主题规划工作步骤"
+    "使用 paper-search-cli 检索目标主题文献并整理候选 DOI 与标题清单",
+    "通过 ego-literature-download 下载指定文献并经由 MinerU 云端解析为 Markdown",
+    "用 zotero-cli 查询本地 Zotero 10 文献库，或通过 ego-zotero-connector 将当前论文写入指定分类"
   ]
 }
