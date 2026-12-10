@@ -29,7 +29,7 @@ description: "通过 D 盘已验证的 ego-lite 文献下载层（lit-fetch.mjs 
 - **批跑无交互暂停与认证墙处置**：`ego-browser nodejs -e "await import('file:///D:/ego-skills/lit-fetch.mjs')"` 一旦启动，受保护桥脚本会顺序跑完批循环并在批末自动关闭其 `TaskSpace`，**无法在批循环中途交互式暂停**。遇到 OTP / CAPTCHA / WebVPN 登录墙时，**严禁**高频重试、换出口 IP 或修改指纹规避拦截，必须按以下规程操作：
   1. **登录态不确定时先探针**：机构或 WebVPN 登录态不确定时，先用单篇批次（`maxBatch = 1`）探针运行，或先打开受监督的 `ego-browser` `TaskSpace` 确认已有效登录，再执行多篇批下载。
   2. **批中遇墙止损并切受监督单篇**：批跑途中遇到阻塞浏览器的 OTP / CAPTCHA / WebVPN 登录墙时，立即终止批进程并切换为保留页面的受监督单篇 `ego-browser` `TaskSpace` 交由用户手工认证；若当前没有阻塞浏览器的认证墙，优先让 `perPublisherCircuitBreak = 2` 正常结束本批，确保 `D:\ego-skills\quota-ledger.json` 干净写回。**仅在用户完成认证后**，才恢复后续批下载。
-  3. **中途终止批进程后的每日配额扣减（防止漏记）**：`lit-fetch.mjs` 仅在批循环内存中计数，并在循环正常结束后才持久化写入 `D:\ego-skills\quota-ledger.json`；中途强杀批进程会跳过本次先前已落盘篇目的配额写回。凡因认证墙在中途终止批进程，必须在恢复前统计该次中断运行已保存的 PDF 篇数 `saved_in_killed_run`（依据控制台 `[i/n] ... -> success|unverified` 输出行或 `D:\ego-skills\downloads` 中新生成文件计数），并在该自然日剩余时间内将 `D:\ego-skills\lit-fetch.input.json` 的 `dailyQuota` 下调为 `max(0, 30 - ledger[today] - saved_in_killed_run)`（即从当日剩余可用额度中扣减 `saved_in_killed_run`）。**严禁**手动修改 `D:\ego-skills\quota-ledger.json`。
+  3. **中途终止批进程后的每日配额扣减（防止漏记）**：`lit-fetch.mjs` 仅在批循环内存中计数，并在循环正常结束后才持久化写入 `D:\ego-skills\quota-ledger.json`；中途强杀批进程会跳过本次先前已落盘篇目的配额写回。凡因认证墙在中途终止批进程，必须在恢复前累计统计该自然日内所有中断运行已保存但未入账的 PDF 总篇数 `cumulative_unledgered_saves_today`（依据控制台 `[i/n] ... -> success|unverified` 输出行或 `D:\ego-skills\downloads` 中新生成文件计数），并在该自然日剩余时间内将 `D:\ego-skills\lit-fetch.input.json` 的 `dailyQuota` 下调为 `max(0, 30 - cumulative_unledgered_saves_today)`（因为 `lit-fetch.mjs` 会在运行时自动再减去 `ledger[today]`，切勿重复扣除台账已记次数）。**严禁**手动修改 `D:\ego-skills\quota-ledger.json`。
 
 ## 串行执行与交接规程
 

@@ -4,7 +4,7 @@
 
 Academic Research Suite 是面向日常学术科研场景的轻量插件套件，坚持 **0 常驻 MCP 服务**的省上下文设计：仅在任务需要时加载对应技能，并按需调用本地 CLI 或纯标准库工具脚本。
 
-### M1 已启用能力（5 个技能 + 2 个 MinerU 标准库工具）
+### M1 已启用能力（5 个技能 + 3 个 MinerU 标准库工具模块）
 
 - **5 个技能（`plugin/skills/`）**：
   1. `research-workflow`：M1 统一能力路由入口，将具体科研动作分发至对应技能或工具并执行硬门禁检查。
@@ -12,9 +12,10 @@ Academic Research Suite 是面向日常学术科研场景的轻量插件套件�
   3. `ego-literature-download`：绑定 D 盘 `ego lite` 机构权限 PDF 下载桥与校园网防封闸门。
   4. `ego-zotero-connector`：绑定本地 `ego lite` Zotero Connector 编程式入库与 PDF 核验（仅写入本机 Zotero 10 Desktop）。
   5. `zotero-cli`：绑定本地 `zotero-cli.exe` 只读检索、读文与路径查询（严格本地模式与 AGPL 隔离）。
-- **2 个纯 Python 3.12 标准库工具（`plugin/tools/`）**：
+- **3 个纯 Python 3.12 标准库工具模块（`plugin/tools/`）**：
   1. `tools/mineru_cloud.py`：MinerU 云端 PDF 解析 CLI（单文件或目录批量解析为 `full.md` + `mineru_manifest.json`）。
   2. `tools/mineru_archive.py`：MinerU 结果压缩包安全校验、防 Zip Slip/Zip Bomb 解压与原子发布辅助模块。
+  3. `tools/mineru_inputs.py`：Windows 路径段安全校验、ZIP 中央目录预检、代理校验与脱敏辅助模块。
 
 ### 尚未启用阶段（明确边界）
 
@@ -88,7 +89,8 @@ plugin/
 |-- README.md                                             # M1 使用与配置说明
 |-- tools/
 |   |-- mineru_cloud.py                                   # MinerU 云端解析 CLI
-|   `-- mineru_archive.py                                 # ZIP 安全解压与原子发布
+|   |-- mineru_archive.py                                 # ZIP 安全解压与原子发布
+|   `-- mineru_inputs.py                                  # 路径校验、ZIP 预检与脱敏辅助
 `-- skills/
     |-- research-workflow/SKILL.md                        # M1 能力路由入口
     |-- paper-search-cli/SKILL.md                         # 多源文献检索 CLI
