@@ -141,6 +141,7 @@ class TestM0GatesAndDeploy(unittest.TestCase):
             'name:research-workflow\ndescription: "Valid"',
             'name: research-workflow\ndescription: "bad \\q"',
             'name: research-workflow\ndescription: "foo\\"',
+            'name: research-workflow\ndescription: "Valid"\u00a0',
         )
         with tempfile.TemporaryDirectory() as tmp:
             pdir = Path(tmp) / "plugin"

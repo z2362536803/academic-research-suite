@@ -268,7 +268,7 @@ def validate_skill_md(path: str, rel_path: str, slug: str, errors: list[str]) ->
         if not m:
             errors.append(f"{rel_path}: invalid frontmatter line")
             return
-        key, val = m.group(1), m.group(2).strip()
+        key, val = m.group(1), m.group(2).strip(" \t")
         if key not in ("name", "description") or key in fm:
             errors.append(f"{rel_path}: disallowed or duplicate frontmatter key '{key}'")
         else:
