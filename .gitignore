@@ -1,0 +1,19 @@
+# Logs and runtime outputs
+logs/
+*.log
+.tmp/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python caches and local virtualenvs
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Third-party upstream clones (fetched on demand in M1/M2)
+.upstream/
