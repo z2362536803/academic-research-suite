@@ -26,7 +26,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
-> 说明：`scripts/deploy_plugin.py` 默认仅作预览（dry-run），禁止在常规测试中传入 `--apply`；合并门禁中的预览目标必须使用隔离临时路径，严禁指向真实安装目录（真实安装目录仅留给终审发布阶段的显式 `--apply`）。
+> 说明：`scripts/deploy_plugin.py` 默认仅作预览（dry-run），合并门禁中的预览目标必须使用隔离临时路径，严禁指向真实安装目录（真实安装目录仅留给终审发布阶段的显式 `--apply` / `--upgrade`）。隔离写入例外：单元测试仅允许对 `tempfile.TemporaryDirectory()` 独立临时目录传入 `--apply` / `--upgrade`，严禁指向真实安装目录。
 
 ## 3. 目录分级与只读禁区
 
@@ -34,17 +34,18 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 - `scripts/`
 - `plugin/plugin.json`
 - `plugin/skills/`
+- `plugin/tools/`
 
 ### 禁改只读目录清单
 - `C:\Users\Administrator\.gemini\config\config.json`
 - `C:\Users\Administrator\.gemini\config\mcp_config.json`
 - `C:\Users\Administrator\Zotero`
-- `D:\ego-skills`
-- `C:\Users\Administrator\.gemini\config\plugins\academic-research-suite`（真实部署目录：仅终审发布时显式 `--apply`，自动化测试严禁指向）
+- `D:\ego-skills`（严格保护既有已跑通资产：`ego-literature-download`、`lit-fetch.mjs`、`lit-fetch.input.json`、`quota-ledger.json`、`.venv`、`downloads` 等；唯一经用户授权的受控子目录例外：`D:\ego-skills\ego-zotero-connector`）
+- `C:\Users\Administrator\.gemini\config\plugins\academic-research-suite`（真实部署目录：仅终审发布时显式 `--apply` / `--upgrade`，自动化测试严禁指向）
 
 ## 4. 单文件行数硬上限与仓库禁令
 
-- **行数硬上限**：`scripts/` 与 `tests/` 下 `.py` 文件 `<= 350` 行；`AGENTS.md <= 100` 行。
+- **行数硬上限**：`scripts/`、`tests/` 与 `plugin/tools/` 下 `.py` 文件 `<= 350` 行；`AGENTS.md <= 100` 行。
 - **命名禁令**：禁止出现 `utils.py`、`helpers.py`、`common.py`、`misc.py` 等杂物模块。
 - **结构禁令**：禁止创建 `plugin/rules/`、`plugin/mcp_config.json`、`examples/`、`pyproject.toml`、`uv.lock`、`.venv/`。
 - **提交禁令**：严禁提交 `logs/`、`.env`、`.upstream/` 及任何临时产物。
