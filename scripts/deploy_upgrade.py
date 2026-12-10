@@ -1,72 +1,55 @@
 #!/usr/bin/env python3
-"""Atomic upgrade staging, ownership verification, locking, and rollback."""
+"""Atomic upgrade staging, ownership verification, staleness check, and rollback."""
 
 from __future__ import annotations
 
 import hashlib
 import importlib.util
-import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-import uuid
+
+TargetSnapshot = tuple[tuple[str, ...], tuple[tuple[str, str], ...]]
 
 
-def _load_payload_policy():
-    policy_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "payload_policy.py")
-    spec = importlib.util.spec_from_file_location("payload_policy", policy_path)
+def _load_sibling(name: str):
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"Cannot load payload_policy.py from {policy_path}")
+        raise RuntimeError(f"Cannot load {name}.py from {path}")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-policy = _load_payload_policy()
+journal = _load_sibling("deploy_journal")
+policy = journal.policy
 RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4)
 
-
-def target_hash(target_abs: str) -> str:
-    return hashlib.sha256(policy.norm_cmp(target_abs).encode("utf-8")).hexdigest()[:24]
-
-
-def is_same_or_inside(norm_path: str, norm_parent: str) -> bool:
-    drive_a, _ = os.path.splitdrive(norm_path)
-    drive_b, _ = os.path.splitdrive(norm_parent)
-    if drive_a != drive_b:
-        return False
-    return os.path.commonpath([norm_path, norm_parent]) == norm_parent
-
-
-def select_stage_base(target_abs: str) -> str:
-    """Select an existing same-volume staging directory strictly outside target_parent."""
-    policy.reject_unc_or_device_path(target_abs)
-    target_parent = os.path.dirname(target_abs)
-    norm_parent = policy.norm_cmp(target_parent)
-    candidates = [os.path.abspath(tempfile.gettempdir())]
-    grandparent = os.path.dirname(target_parent)
-    if grandparent != target_parent:
-        candidates.append(grandparent)
-    for cand in candidates:
-        try:
-            norm_cand = policy.norm_cmp(cand)
-            if is_same_or_inside(norm_cand, norm_parent):
-                continue
-            if not policy.same_volume(cand, target_abs):
-                continue
-            if policy.check_ancestors_no_reparse(cand) and os.path.isdir(cand):
-                return cand
-        except (ValueError, OSError):
-            continue
-    raise ValueError(f"Cannot find safe staging directory on same volume outside {target_parent}")
+# Re-export control-base, locking, and pending-transaction helpers for callers.
+target_hash = journal.target_hash
+is_same_or_inside = journal.is_same_or_inside
+list_candidate_bases = journal.list_candidate_bases
+select_stage_base = journal.select_stage_base
+acquire_target_lock = journal.acquire_target_lock
+release_target_lock = journal.release_target_lock
+check_pending_transactions = journal.check_pending_transactions
 
 
 def read_bytes(path: str) -> bytes:
     with open(path, "rb") as fh:
         return fh.read()
+
+
+def _hash_file_sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def verify_tree_match(
@@ -111,86 +94,17 @@ def stage_and_verify_source(
         )
 
 
-def acquire_target_lock(stage_base: str, target_abs: str) -> tuple[str, str]:
-    """Create an exclusive per-target lock file in stage_base."""
-    lock_path = os.path.join(stage_base, f"ars_deploy_{target_hash(target_abs)}.lock")
-    token = uuid.uuid4().hex
-    payload = json.dumps({"pid": os.getpid(), "target": policy.norm_cmp(target_abs), "token": token})
-    try:
-        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError as exc:
-        raise RuntimeError(
-            f"Target is locked by another deployment ({lock_path}). "
-            "Wait for it to finish or inspect pending transactions before removing a stale lock."
-        ) from exc
-    try:
-        os.write(fd, payload.encode("utf-8"))
-    finally:
-        os.close(fd)
-    return lock_path, token
-
-
-def release_target_lock(lock_path: str, token: str) -> None:
-    """Release lock_path only if owned by this process token."""
-    try:
-        with open(lock_path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, json.JSONDecodeError):
-        return
-    if isinstance(data, dict) and data.get("token") == token:
-        try:
-            os.unlink(lock_path)
-        except OSError:
-            pass
-
-
-def check_pending_transactions(stage_base: str, target_abs: str) -> None:
-    """Abort if any unfinished txn.json exists in stage_base for this target."""
-    norm_tgt = policy.norm_cmp(target_abs)
-    prefix = f"ars_txn_{target_hash(target_abs)}_"
-    with os.scandir(stage_base) as entries:
-        for entry in sorted(entries, key=lambda e: e.name):
-            if not entry.name.startswith("ars_txn_"):
-                continue
-            exists, is_rep, _ = policy.inspect_path(entry.path)
-            if not exists or is_rep or not entry.is_dir(follow_symlinks=False):
-                continue
-            txn_file = os.path.join(entry.path, "txn.json")
-            t_exists, t_rep, _ = policy.inspect_path(txn_file)
-            if not t_exists:
-                continue
-            if t_rep:
-                raise RuntimeError(f"Reparse point detected on transaction file: {txn_file}")
-            try:
-                with open(txn_file, "r", encoding="utf-8") as fh:
-                    data = json.load(fh)
-            except (OSError, json.JSONDecodeError) as exc:
-                if entry.name.startswith(prefix):
-                    raise RuntimeError(
-                        f"Corrupt pending transaction record at {txn_file}: {exc}. "
-                        f"Inspect {entry.path} and recover manually before deploying."
-                    ) from exc
-                continue
-            if isinstance(data, dict) and data.get("target_norm") == norm_tgt and data.get("state") != "committed":
-                backup = str(data.get("backup", ""))
-                b_exists = bool(backup) and os.path.lexists(backup)
-                raise RuntimeError(
-                    f"Unfinished upgrade transaction detected for {target_abs}!\n"
-                    f"  txn_file: {txn_file}\n"
-                    f"  state:    {data.get('state')}\n"
-                    f"  backup:   {backup} (exists={b_exists})\n"
-                    f"  stage:    {data.get('stage')}\n"
-                    "Recovery: Close AGY, restore the backup directory back to the target path if needed, "
-                    "verify target contents, and remove the transaction directory before retrying."
-                )
-
-
-def verify_upgrade_ownership(target_abs: str) -> None:
-    """Prove target_abs is an unmodified academic-research-suite installation."""
+def verify_upgrade_ownership(target_abs: str) -> TargetSnapshot:
+    """Prove target_abs is an unmodified academic-research-suite tree and snapshot it."""
     errors: list[str] = []
-    policy.validate_plugin_layout(target_abs, errors)
+    rel_dirs, rel_files = policy.validate_plugin_layout(target_abs, errors)
     pjson_path = os.path.join(target_abs, "plugin.json")
-    if os.path.isfile(pjson_path) and not os.path.islink(pjson_path):
+    try:
+        p_exists, p_rep, _ = policy.inspect_path(pjson_path)
+    except OSError as exc:
+        p_exists, p_rep = False, False
+        errors.append(f"Cannot inspect target plugin.json: {exc}")
+    if p_exists and not p_rep and os.path.isfile(pjson_path):
         try:
             text = policy.read_text_lf_no_bom(pjson_path, "target plugin.json")
             data = policy.parse_strict_json_object(text, "target plugin.json")
@@ -198,16 +112,62 @@ def verify_upgrade_ownership(target_abs: str) -> None:
                 errors.append("target plugin.json 'name' must be 'academic-research-suite'")
         except ValueError as exc:
             errors.append(str(exc))
+
+    file_hashes: list[tuple[str, str]] = []
+    if not errors:
+        for rel in sorted(rel_files):
+            fpath = os.path.join(target_abs, *rel.split("/"))
+            try:
+                exists, is_rep, _ = policy.inspect_path(fpath)
+                if is_rep or not exists or not os.path.isfile(fpath):
+                    errors.append(f"Target file changed or invalid during snapshot: {rel}")
+                    continue
+                file_hashes.append((rel, _hash_file_sha256(fpath)))
+            except OSError as exc:
+                errors.append(f"Cannot read target file {rel}: {exc}")
+
     if errors:
         joined = "\n  - ".join(errors)
         raise ValueError(f"Upgrade ownership verification failed for {target_abs}:\n  - {joined}")
+    return tuple(sorted(rel_dirs)), tuple(file_hashes)
+
+
+def _describe_snapshot_diff(before: TargetSnapshot, after: TargetSnapshot) -> str:
+    dirs_b, files_b = set(before[0]), dict(before[1])
+    dirs_a, files_a = set(after[0]), dict(after[1])
+    diffs = (
+        ("added", sorted(set(files_a) - set(files_b))),
+        ("removed", sorted(set(files_b) - set(files_a))),
+        ("modified", sorted(k for k in (set(files_a) & set(files_b)) if files_a[k] != files_b[k])),
+        ("dirs", sorted((dirs_a - dirs_b) | (dirs_b - dirs_a))),
+    )
+    return ", ".join(f"{name}={items}" for name, items in diffs if items) or "snapshot mismatch"
 
 
 def _write_txn(txn_file: str, data: dict[str, object]) -> None:
-    with open(txn_file, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-        fh.flush()
-        os.fsync(fh.fileno())
+    journal.write_txn(txn_file, data)
+
+
+def _try_write_txn(txn_file: str, data: dict[str, object]) -> Exception | None:
+    try:
+        _write_txn(txn_file, data)
+        return None
+    except Exception as exc:
+        return exc
+
+
+def _cleanup_txn_dir(txn_dir: str, txn_file: str, stage_dir: str | None = None) -> str:
+    if stage_dir and os.path.lexists(stage_dir):
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    warn = ""
+    if os.path.lexists(txn_file):
+        try:
+            os.unlink(txn_file)
+        except OSError as exc:
+            warn = f"leftover txn record {txn_file} could not be removed: {exc}"
+    if os.path.lexists(txn_dir):
+        shutil.rmtree(txn_dir, ignore_errors=True)
+    return warn
 
 
 def _is_transient_lock(exc: OSError) -> bool:
@@ -225,79 +185,59 @@ def _rename_with_retry(src: str, dst: str) -> None:
             time.sleep(RETRY_DELAYS[attempt])
 
 
-def upgrade_target(
-    source_abs: str, source_dirs: set[str], source_files: set[str],
-    target_abs: str, stage_base: str, gates_script: str,
+def _rollback_after_backup(
+    target_abs: str, backup_dir: str, stage_dir: str,
+    txn_dir: str, txn_file: str, txn_data: dict[str, object], swap_exc: Exception,
 ) -> int:
-    """Perform two-phase atomic upgrade with transaction persistence and rollback."""
-    verify_upgrade_ownership(target_abs)
-    txn_dir = tempfile.mkdtemp(prefix=f"ars_txn_{target_hash(target_abs)}_", dir=stage_base)
-    stage_dir = os.path.join(txn_dir, "stage")
-    backup_dir = os.path.join(txn_dir, "backup")
-    txn_file = os.path.join(txn_dir, "txn.json")
-    txn_data: dict[str, object] = {
-        "version": 1,
-        "target": target_abs,
-        "target_norm": policy.norm_cmp(target_abs),
-        "stage": stage_dir,
-        "backup": backup_dir,
-        "state": "staging",
-    }
+    txn_data["state"] = "rolling_back"
+    txn_data["error"] = str(swap_exc)
+    rb_journal_err = _try_write_txn(txn_file, txn_data)
     try:
-        os.makedirs(stage_dir, exist_ok=False)
-        stage_and_verify_source(source_abs, source_dirs, source_files, stage_dir, gates_script)
-        txn_data["state"] = "prepared"
-        _write_txn(txn_file, txn_data)
-    except Exception:
-        shutil.rmtree(txn_dir, ignore_errors=True)
-        raise
-
-    try:
-        _rename_with_retry(target_abs, backup_dir)
-    except OSError as exc:
-        shutil.rmtree(txn_dir, ignore_errors=True)
+        _rename_with_retry(backup_dir, target_abs)
+    except Exception as rb_exc:
+        txn_data["state"] = "rollback_failed"
+        txn_data["error"] = f"swap={swap_exc}; rollback={rb_exc}"
+        _try_write_txn(txn_file, txn_data)
         print(
-            f"ERROR: Could not move existing target to backup ({exc}). "
-            "Close AGY and any process holding files in the plugin directory, then retry.",
+            f"CRITICAL: Upgrade swap failed ({swap_exc}) AND rollback failed ({rb_exc})!\n"
+            f"  Target path: {target_abs}\n"
+            f"  Backup path: {backup_dir}\n"
+            f"  Txn record:  {txn_file}\n"
+            f"Manual recovery: Close AGY, move '{backup_dir}' back to '{target_abs}', "
+            f"then remove '{txn_dir}'.",
             file=sys.stderr,
         )
         return 1
+    cleanup_err = _cleanup_txn_dir(txn_dir, txn_file, stage_dir=stage_dir)
+    notes = [
+        msg for msg in (
+            f"journal update warning: {rb_journal_err}" if rb_journal_err else "",
+            cleanup_err,
+        ) if msg
+    ]
+    note = f" ({'; '.join(notes)})" if notes else ""
+    print(
+        f"ERROR: Upgrade swap failed ({swap_exc}); original plugin was rolled back cleanly.{note}",
+        file=sys.stderr,
+    )
+    return 1
 
-    txn_data["state"] = "backed_up"
-    _write_txn(txn_file, txn_data)
 
+def _finalize_committed_upgrade(
+    target_abs: str, backup_dir: str, txn_dir: str,
+    txn_file: str, txn_data: dict[str, object], file_count: int,
+) -> int:
     try:
-        _rename_with_retry(stage_dir, target_abs)
-    except OSError as swap_exc:
-        txn_data["state"] = "rolling_back"
-        txn_data["error"] = str(swap_exc)
-        _write_txn(txn_file, txn_data)
-        try:
-            _rename_with_retry(backup_dir, target_abs)
-        except OSError as rb_exc:
-            txn_data["state"] = "rollback_failed"
-            txn_data["error"] = f"swap={swap_exc}; rollback={rb_exc}"
-            _write_txn(txn_file, txn_data)
-            print(
-                f"CRITICAL: Upgrade swap failed ({swap_exc}) AND rollback failed ({rb_exc})!\n"
-                f"  Target path: {target_abs}\n"
-                f"  Backup path: {backup_dir}\n"
-                f"  Txn record:  {txn_file}\n"
-                f"Manual recovery: Close AGY, move '{backup_dir}' back to '{target_abs}', "
-                f"then remove '{txn_dir}'.",
-                file=sys.stderr,
-            )
-            return 1
-        shutil.rmtree(txn_dir, ignore_errors=True)
-        print(
-            f"ERROR: Upgrade swap failed ({swap_exc}); original plugin was rolled back cleanly.",
-            file=sys.stderr,
-        )
+        ok = policy.check_ancestors_no_reparse(target_abs) and os.path.isdir(target_abs)
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: Post-upgrade verification failed at {target_abs}: {exc}", file=sys.stderr)
         return 1
-
-    if not policy.check_ancestors_no_reparse(target_abs) or not os.path.isdir(target_abs):
+    if not ok:
         print(f"ERROR: Post-upgrade verification failed at {target_abs}", file=sys.stderr)
         return 1
+
+    txn_data["state"] = "committed"
+    _try_write_txn(txn_file, txn_data)
 
     cleanup_warn = ""
     if os.path.lexists(backup_dir):
@@ -318,5 +258,67 @@ def upgrade_target(
             cleanup_warn = f"WARNING: New version is active, but txn cleanup failed: {exc}"
     if cleanup_warn:
         print(cleanup_warn, file=sys.stderr)
-    print(f"Upgraded {target_abs} ({len(source_files)} file(s))")
+    print(f"Upgraded {target_abs} ({file_count} file(s))")
     return 0
+
+
+def upgrade_target(
+    source_abs: str, source_dirs: set[str], source_files: set[str],
+    target_abs: str, stage_base: str, gates_script: str,
+    candidate_bases: list[str] | None = None,
+) -> int:
+    """Perform two-phase atomic upgrade with transaction persistence and rollback."""
+    bases = journal.list_candidate_bases(target_abs) if candidate_bases is None else list(candidate_bases)
+    journal.check_pending_transactions(target_abs, bases)
+    if not policy.check_ancestors_no_reparse(target_abs) or not os.path.isdir(target_abs):
+        raise ValueError(f"Upgrade target missing or not a directory: {target_abs}")
+
+    initial_snapshot = verify_upgrade_ownership(target_abs)
+    txn_dir = tempfile.mkdtemp(prefix=f"ars_txn_{journal.target_hash(target_abs)}_", dir=stage_base)
+    stage_dir = os.path.join(txn_dir, "stage")
+    backup_dir = os.path.join(txn_dir, "backup")
+    txn_file = os.path.join(txn_dir, "txn.json")
+    txn_data: dict[str, object] = {
+        "version": 1,
+        "target": target_abs,
+        "target_norm": policy.norm_cmp(target_abs),
+        "stage": stage_dir,
+        "backup": backup_dir,
+        "state": "staging",
+    }
+    try:
+        os.makedirs(stage_dir, exist_ok=False)
+        stage_and_verify_source(source_abs, source_dirs, source_files, stage_dir, gates_script)
+        txn_data["state"] = "prepared"
+        _write_txn(txn_file, txn_data)
+        current_snapshot = verify_upgrade_ownership(target_abs)
+        if current_snapshot != initial_snapshot:
+            diff = _describe_snapshot_diff(initial_snapshot, current_snapshot)
+            raise ValueError(f"Target changed during staging ({diff}); aborting upgrade before swap.")
+    except Exception:
+        _cleanup_txn_dir(txn_dir, txn_file, stage_dir=stage_dir)
+        raise
+
+    try:
+        _rename_with_retry(target_abs, backup_dir)
+    except OSError as exc:
+        _cleanup_txn_dir(txn_dir, txn_file, stage_dir=stage_dir)
+        print(
+            f"ERROR: Could not move existing target to backup ({exc}). "
+            "Close AGY and any process holding files in the plugin directory, then retry.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        txn_data["state"] = "backed_up"
+        _write_txn(txn_file, txn_data)
+        _rename_with_retry(stage_dir, target_abs)
+    except Exception as swap_exc:
+        return _rollback_after_backup(
+            target_abs, backup_dir, stage_dir, txn_dir, txn_file, txn_data, swap_exc
+        )
+
+    return _finalize_committed_upgrade(
+        target_abs, backup_dir, txn_dir, txn_file, txn_data, len(source_files)
+    )

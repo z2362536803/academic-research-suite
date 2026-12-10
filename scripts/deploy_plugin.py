@@ -24,8 +24,9 @@ def _load_sibling(name: str):
     return mod
 
 
-policy = _load_sibling("payload_policy")
 upgrade = _load_sibling("deploy_upgrade")
+journal = upgrade.journal
+policy = upgrade.policy
 
 
 def paths_overlap(norm_a: str, norm_b: str) -> bool:
@@ -65,10 +66,18 @@ def run_gates_check(plugin_dir: str, gates_script: str) -> None:
 def deploy_new_target(
     source_abs: str, source_dirs: set[str], source_files: set[str],
     target_abs: str, stage_base: str, gates_script: str,
+    candidate_bases: list[str] | None = None,
 ) -> int:
+    bases = journal.list_candidate_bases(target_abs) if candidate_bases is None else list(candidate_bases)
+    journal.check_pending_transactions(target_abs, bases)
+    if policy.check_ancestors_no_reparse(target_abs):
+        raise RuntimeError(f"Target already exists; refusing fresh deploy overwrite: {target_abs}")
     stage_dir = tempfile.mkdtemp(prefix="deploy_stage_", dir=stage_base)
     try:
         upgrade.stage_and_verify_source(source_abs, source_dirs, source_files, stage_dir, gates_script)
+        journal.check_pending_transactions(target_abs, bases)
+        if policy.check_ancestors_no_reparse(target_abs):
+            raise RuntimeError(f"Target appeared during staging; refusing overwrite: {target_abs}")
         os.makedirs(os.path.dirname(target_abs), exist_ok=True)
         os.rename(stage_dir, target_abs)
         print(f"Deployed {len(source_files)} file(s) to {target_abs}")
@@ -96,6 +105,7 @@ def _handle_existing_target(
     args: argparse.Namespace,
     source_abs: str, source_dirs: set[str], source_files: set[str],
     target_abs: str, stage_base: str | None, gates_script: str,
+    candidate_bases: list[str] | None,
 ) -> int:
     if not os.path.isdir(target_abs):
         print(f"ERROR: Target exists and is not a directory: {target_abs}", file=sys.stderr)
@@ -120,7 +130,9 @@ def _handle_existing_target(
         print_upgrade_preview(target_abs, added, modified, deleted, dir_diff)
         return 0
     assert stage_base is not None
-    return upgrade.upgrade_target(source_abs, source_dirs, source_files, target_abs, stage_base, gates_script)
+    return upgrade.upgrade_target(
+        source_abs, source_dirs, source_files, target_abs, stage_base, gates_script, candidate_bases
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -143,31 +155,34 @@ def main(argv: list[str] | None = None) -> int:
 
         source_dirs, source_files = policy.validate_plugin_layout(source_abs)
         run_gates_check(source_abs, gates_script)
-        target_exists = validate_target_safety(target_abs, source_abs, repo_root)
 
         if not args.apply:
+            target_exists = validate_target_safety(target_abs, source_abs, repo_root)
             if not target_exists:
                 print(f"[dry-run] Planned deployment to {target_abs}:")
                 for rel in sorted(source_files):
                     print(f"  + {rel}")
                 return 0
             return _handle_existing_target(
-                args, source_abs, source_dirs, source_files, target_abs, None, gates_script
+                args, source_abs, source_dirs, source_files, target_abs, None, gates_script, None
             )
 
-        stage_base = upgrade.select_stage_base(target_abs)
-        lock_path, lock_token = upgrade.acquire_target_lock(stage_base, target_abs)
+        validate_target_safety(target_abs, source_abs, repo_root)
+        candidate_bases = journal.list_candidate_bases(target_abs)
+        stage_base = journal.select_stage_base(target_abs, candidate_bases)
+        lock_path, lock_token = journal.acquire_target_lock(stage_base, target_abs)
         try:
-            upgrade.check_pending_transactions(stage_base, target_abs)
+            journal.check_pending_transactions(target_abs, candidate_bases)
+            target_exists = validate_target_safety(target_abs, source_abs, repo_root)
             if not target_exists:
                 return deploy_new_target(
-                    source_abs, source_dirs, source_files, target_abs, stage_base, gates_script
+                    source_abs, source_dirs, source_files, target_abs, stage_base, gates_script, candidate_bases
                 )
             return _handle_existing_target(
-                args, source_abs, source_dirs, source_files, target_abs, stage_base, gates_script
+                args, source_abs, source_dirs, source_files, target_abs, stage_base, gates_script, candidate_bases
             )
         finally:
-            upgrade.release_target_lock(lock_path, lock_token)
+            journal.release_target_lock(lock_path, lock_token)
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
