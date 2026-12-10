@@ -92,7 +92,7 @@ def parse_https_proxy(raw_proxy: str) -> tuple[str, int]:
     return p.hostname, (port if port is not None else 8080)
 
 def precheck_zip_eocd(zip_path: str, max_entries: int) -> tuple[str, str] | None:
-    """Inspect ZIP EOCD from last <= 65557 bytes before zipfile.ZipFile() allocates central directory."""
+    """Inspect ZIP EOCD and central directory headers before zipfile.ZipFile() allocates memory."""
     with open(zip_path, "rb") as fh:
         fh.seek(0, os.SEEK_END)
         file_size = fh.tell()
@@ -101,18 +101,18 @@ def precheck_zip_eocd(zip_path: str, max_entries: int) -> tuple[str, str] | None
         tail_len = min(file_size, 65557)
         fh.seek(file_size - tail_len)
         tail = fh.read(tail_len)
-        pos, found = tail.rfind(b"PK\x05\x06"), None
-        while pos != -1:
-            if len(tail) - pos >= 22:
-                fields = struct.unpack_from("<HHHHIIH", tail, pos + 4)
-                if pos + 22 + fields[6] == len(tail):
-                    found = (pos, fields)
-                    break
-            pos = tail.rfind(b"PK\x05\x06", 0, pos)
-        if found is None:
-            return ("ZIP_BAD_ARCHIVE", "Missing or invalid ZIP EOCD record")
-        eocd_pos, (disk_no, cd_disk, disk_entries, total_entries, cd_size, cd_offset, _clen) = found
-        eocd_abs = file_size - tail_len + eocd_pos
+        if tail[-22:-18] == b"PK\x05\x06" and struct.unpack_from("<H", tail, len(tail) - 2)[0] == 0:
+            pos = len(tail) - 22
+        else:
+            pos = tail.rfind(b"PK\x05\x06")
+            if pos == -1 or len(tail) - pos < 22:
+                return ("ZIP_BAD_ARCHIVE", "Missing or invalid ZIP EOCD record")
+        disk_no, cd_disk, disk_entries, total_entries, cd_size, cd_offset, comment_len = struct.unpack_from(
+            "<HHHHIIH", tail, pos + 4
+        )
+        if pos + 22 + comment_len != len(tail):
+            return ("ZIP_BAD_ARCHIVE", "Invalid ZIP EOCD comment length")
+        eocd_abs = file_size - (len(tail) - pos)
         if eocd_abs >= 20:
             fh.seek(eocd_abs - 20)
             if fh.read(4) == b"PK\x06\x07":
@@ -123,8 +123,29 @@ def precheck_zip_eocd(zip_path: str, max_entries: int) -> tuple[str, str] | None
             return ("ZIP_BAD_ARCHIVE", "Multi-disk or inconsistent ZIP EOCD rejected")
         if total_entries > max_entries:
             return ("ZIP_TOO_LARGE", f"ZIP entry count exceeds limit ({total_entries} > {max_entries})")
-        if cd_offset + cd_size > eocd_abs:
-            return ("ZIP_BAD_ARCHIVE", "ZIP central directory bounds exceed EOCD offset")
+        cd_start = eocd_abs - cd_size
+        if cd_start < 0 or cd_offset > cd_start:
+            return ("ZIP_BAD_ARCHIVE", "ZIP central directory bounds invalid")
+        fh.seek(cd_start)
+        consumed, count = 0, 0
+        while consumed < cd_size:
+            if cd_size - consumed < 46:
+                return ("ZIP_BAD_ARCHIVE", "Truncated central directory header")
+            hdr = fh.read(46)
+            if len(hdr) != 46 or hdr[:4] != b"PK\x01\x02":
+                return ("ZIP_BAD_ARCHIVE", "Invalid central directory header")
+            fname_len, extra_len, cmt_len = struct.unpack_from("<HHH", hdr, 28)
+            var_len = fname_len + extra_len + cmt_len
+            consumed += 46 + var_len
+            if consumed > cd_size:
+                return ("ZIP_BAD_ARCHIVE", "Central directory entry exceeds directory size")
+            count += 1
+            if count > max_entries:
+                return ("ZIP_TOO_LARGE", f"ZIP entry count exceeds limit ({max_entries})")
+            if var_len:
+                fh.seek(var_len, os.SEEK_CUR)
+        if consumed != cd_size or count != total_entries:
+            return ("ZIP_BAD_ARCHIVE", "Central directory entry count mismatch")
     return None
 
 def validate_manifest_files(files: object, manifest_name: str) -> tuple[set[str], set[str]] | None:
