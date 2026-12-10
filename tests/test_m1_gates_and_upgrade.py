@@ -145,11 +145,6 @@ class TestM1Gates(unittest.TestCase):
 
 
 class TestM1UpgradeAndRecovery(unittest.TestCase):
-    def _stage_base_in_tmp(self, tmp: Path) -> Path:
-        sb = tmp / "stage_base"
-        sb.mkdir(parents=True, exist_ok=True)
-        return sb
-
     def test_upgrade_preview_refuse_plain_apply_and_atomic_upgrade(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -194,15 +189,13 @@ class TestM1UpgradeAndRecovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             src, tgt = base / "src", base / "dest" / "academic-research-suite"
-            sb = self._stage_base_in_tmp(base)
             make_m1_plugin(src)
-            lock_path, token = upgrade_mod.acquire_target_lock(str(sb), str(tgt))
+            ctrl_base = Path(upgrade_mod.select_stage_base(str(tgt)))
+            self.assertEqual(ctrl_base, base)
+            lock_path, token = upgrade_mod.acquire_target_lock(str(ctrl_base), str(tgt))
             try:
                 buf = io.StringIO()
-                with (
-                    mock.patch.object(upgrade_mod.tempfile, "gettempdir", return_value=str(sb)),
-                    contextlib.redirect_stderr(buf),
-                ):
+                with contextlib.redirect_stderr(buf):
                     rc = deploy_mod.main(["--source", str(src), "--target", str(tgt), "--apply"])
                 self.assertNotEqual(rc, 0)
                 self.assertIn("locked", buf.getvalue().lower())
@@ -217,14 +210,13 @@ class TestM1UpgradeAndRecovery(unittest.TestCase):
             base = Path(tmp)
             src_m0, src_m1 = base / "src_m0", base / "src_m1"
             tgt = base / "dest" / "academic-research-suite"
-            sb = self._stage_base_in_tmp(base)
+            ctrl_base = Path(upgrade_mod.select_stage_base(str(tgt)))
             m0.make_valid_plugin(src_m0)
             make_m1_plugin(src_m1)
             self.assertEqual(run_py(DEPLOY_PLUGIN, "--source", str(src_m0), "--target", str(tgt), "--apply").returncode, 0)
 
             buf = io.StringIO()
             with (
-                mock.patch.object(upgrade_mod.tempfile, "gettempdir", return_value=str(sb)),
                 mock.patch.object(upgrade_mod.os, "rename", side_effect=PermissionError("locked by AGY")),
                 mock.patch.object(upgrade_mod.time, "sleep", return_value=None),
                 contextlib.redirect_stderr(buf),
@@ -233,7 +225,7 @@ class TestM1UpgradeAndRecovery(unittest.TestCase):
             self.assertNotEqual(rc, 0)
             self.assertIn("Close AGY", buf.getvalue())
             self.assertTrue(tgt.is_dir())
-            self.assertEqual(list(sb.glob("ars_txn_*")), [])
+            self.assertEqual(list(ctrl_base.glob("ars_txn_*")), [])
 
             for bad in (r"\\server\share\plugin", r"\\.\CON", "//server/share/plugin"):
                 p = run_py(DEPLOY_PLUGIN, "--source", str(src_m1), "--target", bad)
@@ -247,7 +239,7 @@ class TestM1UpgradeAndRecovery(unittest.TestCase):
             base = Path(tmp)
             src_m0, src_m1 = base / "src_m0", base / "src_m1"
             tgt = base / "dest" / "academic-research-suite"
-            sb = self._stage_base_in_tmp(base)
+            ctrl_base = Path(upgrade_mod.select_stage_base(str(tgt)))
             m0.make_valid_plugin(src_m0)
             make_m1_plugin(src_m1)
             self.assertEqual(run_py(DEPLOY_PLUGIN, "--source", str(src_m0), "--target", str(tgt), "--apply").returncode, 0)
@@ -263,7 +255,6 @@ class TestM1UpgradeAndRecovery(unittest.TestCase):
 
             buf1 = io.StringIO()
             with (
-                mock.patch.object(upgrade_mod.tempfile, "gettempdir", return_value=str(sb)),
                 mock.patch.object(upgrade_mod.os, "rename", side_effect=fail_second_rename),
                 contextlib.redirect_stderr(buf1),
             ):
@@ -272,7 +263,7 @@ class TestM1UpgradeAndRecovery(unittest.TestCase):
             self.assertIn("rolled back", buf1.getvalue().lower())
             self.assertTrue(tgt.is_dir())
             self.assertFalse((tgt / "tools" / "mineru_cloud.py").exists())
-            self.assertEqual(list(sb.glob("ars_txn_*")), [])
+            self.assertEqual(list(ctrl_base.glob("ars_txn_*")), [])
 
             def fail_swap_and_rollback(src: str, dst: str) -> None:
                 if Path(dst) == tgt:
@@ -281,7 +272,6 @@ class TestM1UpgradeAndRecovery(unittest.TestCase):
 
             buf2 = io.StringIO()
             with (
-                mock.patch.object(upgrade_mod.tempfile, "gettempdir", return_value=str(sb)),
                 mock.patch.object(upgrade_mod.os, "rename", side_effect=fail_swap_and_rollback),
                 contextlib.redirect_stderr(buf2),
             ):
@@ -289,16 +279,13 @@ class TestM1UpgradeAndRecovery(unittest.TestCase):
             self.assertNotEqual(rc2, 0)
             self.assertIn("Manual recovery", buf2.getvalue())
             self.assertFalse(tgt.exists())
-            txn_dirs = list(sb.glob("ars_txn_*"))
+            txn_dirs = list(ctrl_base.glob("ars_txn_*"))
             self.assertEqual(len(txn_dirs), 1)
             self.assertTrue((txn_dirs[0] / "txn.json").is_file())
             self.assertTrue((txn_dirs[0] / "backup").is_dir())
 
             buf3 = io.StringIO()
-            with (
-                mock.patch.object(upgrade_mod.tempfile, "gettempdir", return_value=str(sb)),
-                contextlib.redirect_stderr(buf3),
-            ):
+            with contextlib.redirect_stderr(buf3):
                 rc3 = deploy_mod.main(["--source", str(src_m1), "--target", str(tgt), "--apply"])
             self.assertNotEqual(rc3, 0)
             self.assertIn("Unfinished upgrade transaction", buf3.getvalue())
@@ -309,7 +296,13 @@ class TestM1UpgradeAndRecovery(unittest.TestCase):
             base = Path(tmp)
             staged_scripts = base / "bundle" / "scripts"
             staged_scripts.mkdir(parents=True)
-            for fname in ("payload_policy.py", "check_gates.py", "deploy_upgrade.py", "deploy_plugin.py"):
+            for fname in (
+                "payload_policy.py",
+                "deploy_journal.py",
+                "check_gates.py",
+                "deploy_upgrade.py",
+                "deploy_plugin.py",
+            ):
                 shutil.copy2(SCRIPTS_DIR / fname, staged_scripts / fname)
             src = base / "src_m1"
             tgt = base / "dest" / "academic-research-suite"
