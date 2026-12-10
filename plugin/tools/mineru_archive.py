@@ -1,14 +1,34 @@
 #!/usr/bin/env python3
-"""Safe ZIP download, validation, extraction, manifest, and atomic publish for MinerU."""
+"""Safe ZIP download, validation, extraction, manifest v2, and atomic publish for MinerU."""
 
 from __future__ import annotations
-import ctypes, hashlib, http.client, json, os, re, shutil, tempfile, urllib.parse, uuid, zipfile, zlib
+import ctypes, hashlib, http.client, importlib.util, json, os, re, shutil, sys, tempfile, urllib.parse, uuid, zipfile, zlib
 
-MANIFEST_NAME = "mineru_manifest.json"
+def _load_inputs_module():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mineru_inputs.py")
+    existing = sys.modules.get("mineru_inputs")
+    if existing is not None and os.path.normcase(os.path.abspath(getattr(existing, "__file__", "") or "")) == os.path.normcase(path):
+        return existing
+    spec = importlib.util.spec_from_file_location("mineru_inputs", path)
+    if spec is None or spec.loader is None:
+        raise ImportError("Cannot load sibling module mineru_inputs.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["mineru_inputs"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+_inputs = _load_inputs_module()
+
+MANIFEST_NAME, MANIFEST_SCHEMA_VERSION = "mineru_manifest.json", 2
 DEFAULT_MAX_ZIP_BYTES, DEFAULT_MAX_ENTRIES, DEFAULT_MAX_EXTRACT_BYTES = 300 * 1024 * 1024, 2000, 500 * 1024 * 1024
 CHUNK_SIZE, MAX_REDIRECTS = 65536, 5
-RESERVED_WIN_NAMES = frozenset({"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)})
-_DRIVE_RE, _BAD_WIN_CHARS_RE = re.compile(r"^[A-Za-z]:"), re.compile(r'[<>:"|?*\x00-\x1f]')
+ALLOWED_COMPRESS_TYPES = _inputs.ALLOWED_COMPRESS_TYPES
+RESERVED_WIN_NAMES = _inputs.RESERVED_WIN_NAMES
+is_safe_windows_segment = _inputs.is_safe_windows_segment
+is_loopback_host = _inputs.is_loopback_host
+sanitize_url = _inputs.sanitize_url
+
+_DIGITS_RE = re.compile(r"^[0-9]+$")
 _GET_ATTRS = ctypes.WinDLL("kernel32", use_last_error=True).GetFileAttributesW if os.name == "nt" else None
 if _GET_ATTRS is not None:
     _GET_ATTRS.argtypes, _GET_ATTRS.restype = [ctypes.c_wchar_p], ctypes.c_uint32
@@ -43,26 +63,40 @@ def check_ancestors_no_reparse(path: str) -> bool:
         exists_leaf = exists if item == abs_p else exists_leaf
     return exists_leaf
 
-def check_tree_no_reparse(root: str) -> None:
-    check_ancestors_no_reparse(root)
-    stack = [os.path.abspath(root)]
+def _scan_dir_inventory(root_dir: str, *, exclude_root_manifest: bool = True) -> tuple[set[str], set[str]]:
+    rel_files: set[str] = set()
+    rel_dirs: set[str] = set()
+    stack: list[tuple[str, str]] = [(os.path.abspath(root_dir), "")]
     while stack:
-        with os.scandir(stack.pop()) as it:
+        cur_abs, rel_prefix = stack.pop()
+        with os.scandir(cur_abs) as it:
             for entry in it:
                 exists, is_rep = inspect_path(entry.path)
                 if is_rep or not exists:
                     raise ArchiveError("REPARSE_REJECTED", f"Reparse point rejected in tree: {entry.path}")
+                rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
                 if entry.is_dir(follow_symlinks=False):
-                    stack.append(entry.path)
+                    rel_dirs.add(rel); stack.append((entry.path, rel))
+                elif entry.is_file(follow_symlinks=False):
+                    if not (exclude_root_manifest and not rel_prefix and entry.name.lower() == MANIFEST_NAME):
+                        rel_files.add(rel)
+                else:
+                    raise ArchiveError("OUTPUT_OWNERSHIP_FAILED", f"Unsupported filesystem entry in output: {rel}")
+    return rel_files, rel_dirs
 
-def is_loopback_host(host: str | None) -> bool:
-    return (host or "").strip("[]").lower() in ("127.0.0.1", "localhost", "::1")
+def check_tree_no_reparse(root: str) -> None:
+    check_ancestors_no_reparse(root)
+    _scan_dir_inventory(root, exclude_root_manifest=False)
 
-def sanitize_url(url: str) -> str:
-    p = urllib.parse.urlsplit(url)
-    return f"{p.scheme}://{p.netloc}{p.path or '/'}"
+def parse_http_url(url: str, *, error_code: str, allow_insecure_loopback: bool = False) -> tuple[str, str, int | None, str]:
+    try:
+        return _inputs.parse_http_url(url, allow_insecure_loopback=allow_insecure_loopback)
+    except ValueError as exc:
+        raise ArchiveError(error_code, str(exc)) from None
 
-def open_http_connection(scheme: str, host: str, port: int | None, *, timeout: float, allow_insecure_loopback: bool = False) -> http.client.HTTPConnection:
+def open_http_connection(
+    scheme: str, host: str, port: int | None, *, timeout: float, allow_insecure_loopback: bool = False
+) -> http.client.HTTPConnection:
     low, target_port = scheme.lower(), port or (443 if scheme.lower() == "https" else 80)
     if low == "http":
         if not (allow_insecure_loopback and is_loopback_host(host)):
@@ -70,38 +104,43 @@ def open_http_connection(scheme: str, host: str, port: int | None, *, timeout: f
         return http.client.HTTPConnection(host, target_port, timeout=timeout)
     if low != "https":
         raise ArchiveError("ZIP_REDIRECT_REJECTED", f"Unsupported URL scheme: {low}")
-    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    proxy = (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or "").strip()
     if proxy and not is_loopback_host(host):
-        p = urllib.parse.urlsplit(proxy if "://" in proxy else f"http://{proxy}")
-        if p.hostname:
-            conn = http.client.HTTPSConnection(p.hostname, p.port or 8080, timeout=timeout)
-            conn.set_tunnel(host, target_port)
-            return conn
+        try:
+            proxy_host, proxy_port = _inputs.parse_https_proxy(proxy)
+        except ValueError:
+            raise ArchiveError("PROXY_UNSUPPORTED", "Unsupported proxy configuration") from None
+        conn = http.client.HTTPSConnection(proxy_host, proxy_port, timeout=timeout)
+        conn.set_tunnel(host, target_port)
+        return conn
     return http.client.HTTPSConnection(host, target_port, timeout=timeout)
 
-def download_zip(url: str, dest_path: str, *, max_zip_bytes: int = DEFAULT_MAX_ZIP_BYTES,
-                 timeout: float = 120.0, allow_insecure_loopback: bool = False) -> int:
+def download_zip(
+    url: str, dest_path: str, *, max_zip_bytes: int = DEFAULT_MAX_ZIP_BYTES,
+    timeout: float = 120.0, allow_insecure_loopback: bool = False,
+) -> int:
     current_url = url
     for hop in range(MAX_REDIRECTS + 1):
-        p = urllib.parse.urlsplit(current_url)
-        scheme, host = p.scheme.lower(), p.hostname
-        if not host or not (scheme == "https" or (scheme == "http" and allow_insecure_loopback and is_loopback_host(host))):
-            raise ArchiveError("ZIP_REDIRECT_REJECTED", f"Unsafe or non-HTTPS URL rejected ({scheme or 'none'})")
+        scheme, host, port, target = parse_http_url(current_url, error_code="ZIP_REDIRECT_REJECTED", allow_insecure_loopback=allow_insecure_loopback)
         conn: http.client.HTTPConnection | None = None
+        resp: http.client.HTTPResponse | None = None
         try:
-            conn = open_http_connection(scheme, host, p.port, timeout=timeout, allow_insecure_loopback=allow_insecure_loopback)
-            conn.request("GET", (p.path or "/") + (f"?{p.query}" if p.query else ""), headers={"Accept-Encoding": "identity"})
+            conn = open_http_connection(scheme, host, port, timeout=timeout, allow_insecure_loopback=allow_insecure_loopback)
+            conn.request("GET", target, headers={"Accept-Encoding": "identity"})
             resp = conn.getresponse()
             if resp.status in (301, 302, 303, 307, 308):
-                loc = resp.getheader("Location"); resp.read()
-                if not loc or hop >= MAX_REDIRECTS:
+                loc = (resp.getheader("Location") or "").strip()
+                if not loc or any(ord(c) < 32 for c in loc) or hop >= MAX_REDIRECTS:
                     raise ArchiveError("ZIP_REDIRECT_REJECTED", "Too many or invalid redirects", resp.status)
-                current_url = urllib.parse.urljoin(current_url, loc); continue
+                next_url = urllib.parse.urljoin(current_url, loc)
+                parse_http_url(next_url, error_code="ZIP_REDIRECT_REJECTED", allow_insecure_loopback=allow_insecure_loopback)
+                current_url = next_url; continue
             if resp.status != 200:
-                resp.read(4096)
                 raise ArchiveError("ZIP_DOWNLOAD_FAILED", f"ZIP download failed (HTTP {resp.status})", resp.status)
-            if (cl := resp.getheader("Content-Length")) is not None and (not cl.strip().lstrip("+-").isdigit() or not (0 <= int(cl.strip()) <= max_zip_bytes)):
-                raise ArchiveError("ZIP_TOO_LARGE", "ZIP Content-Length invalid or exceeds cap")
+            if (cl := resp.getheader("Content-Length")) is not None:
+                cl_s = cl.strip()
+                if not _DIGITS_RE.fullmatch(cl_s) or int(cl_s) > max_zip_bytes:
+                    raise ArchiveError("ZIP_TOO_LARGE", "ZIP Content-Length invalid or exceeds cap")
             total = 0
             with open(dest_path, "wb") as out_fh:
                 while chunk := resp.read(CHUNK_SIZE):
@@ -111,61 +150,46 @@ def download_zip(url: str, dest_path: str, *, max_zip_bytes: int = DEFAULT_MAX_Z
             if total == 0:
                 raise ArchiveError("ZIP_BAD_ARCHIVE", "Downloaded ZIP is empty")
             return total
+        except ArchiveError:
+            raise
         except (OSError, http.client.HTTPException, TimeoutError) as exc:
             raise ArchiveError("ZIP_DOWNLOAD_FAILED", f"ZIP download network error ({type(exc).__name__})") from None
         finally:
+            if resp is not None: resp.close()
             if conn is not None: conn.close()
     raise ArchiveError("ZIP_REDIRECT_REJECTED", "Exceeded maximum redirects")
 
 def _validate_zip_entry_parts(info: zipfile.ZipInfo) -> tuple[str, bool]:
-    raw = info.filename
-    if not raw or "\x00" in raw or raw.startswith(("/", "\\")) or _DRIVE_RE.match(raw) or ":" in raw:
-        raise ArchiveError("ZIP_UNSAFE_PATH", f"Unsafe ZIP entry path: {raw}")
-    unix_mode = (info.external_attr >> 16) & 0o170000
-    if unix_mode not in (0, 0o100000, 0o040000) or (info.external_attr & 0x0400) != 0:
-        raise ArchiveError("ZIP_UNSAFE_PATH", f"Unsupported ZIP entry mode/reparse: {raw}")
-    ends_slash = raw.endswith(("/", "\\"))
-    is_dir = ends_slash or unix_mode == 0o040000
-    if ends_slash and unix_mode == 0o100000:
-        raise ArchiveError("ZIP_UNSAFE_PATH", f"File mode with trailing slash rejected: {raw}")
-    parts = re.split(r"[/\\]", raw[:-1] if ends_slash else raw)
-    if not parts or any(not s or s in (".", "..") for s in parts):
-        raise ArchiveError("ZIP_UNSAFE_PATH", f"Unsafe path traversal or empty segment: {raw}")
-    for s in parts:
-        if s.endswith((".", " ")) or _BAD_WIN_CHARS_RE.search(s) or s.split(".", 1)[0].upper() in RESERVED_WIN_NAMES:
-            raise ArchiveError("ZIP_UNSAFE_PATH", f"Invalid or reserved Windows segment in ZIP: {raw}")
-    return "/".join(parts), is_dir
-
-def inspect_and_extract_zip(zip_path: str, stage_dir: str, *, max_entries: int = DEFAULT_MAX_ENTRIES,
-                            max_extract_bytes: int = DEFAULT_MAX_EXTRACT_BYTES) -> None:
     try:
+        return _inputs.validate_zip_entry_parts(info.filename, info.external_attr)
+    except ValueError as exc:
+        raise ArchiveError("ZIP_UNSAFE_PATH", str(exc)) from None
+
+def inspect_and_extract_zip(
+    zip_path: str, stage_dir: str, *, max_entries: int = DEFAULT_MAX_ENTRIES, max_extract_bytes: int = DEFAULT_MAX_EXTRACT_BYTES,
+) -> None:
+    try:
+        if (pre_err := _inputs.precheck_zip_eocd(zip_path, max_entries)) is not None:
+            raise ArchiveError(pre_err[0], pre_err[1])
         with zipfile.ZipFile(zip_path, "r") as zf:
-            if len(infos := zf.infolist()) > max_entries:
-                raise ArchiveError("ZIP_TOO_LARGE", f"ZIP entry count exceeds limit ({len(infos)} > {max_entries})")
-            seen_ci, file_paths, dir_paths, implicit_dirs, declared_bytes, plan = set(), set(), set(), set(), 0, []
-            for info in infos:
-                rel, is_dir = _validate_zip_entry_parts(info)
-                if (low := rel.lower()) in seen_ci:
-                    raise ArchiveError("ZIP_UNSAFE_PATH", f"Duplicate or case-conflicting ZIP entry: {rel}")
-                seen_ci.add(low)
-                if info.file_size < 0 or (declared_bytes := declared_bytes + info.file_size) > max_extract_bytes:
-                    raise ArchiveError("ZIP_TOO_LARGE" if info.file_size >= 0 else "ZIP_BAD_ARCHIVE", f"Invalid size: {rel}")
-                segs = rel.split("/")
-                implicit_dirs.update("/".join(segs[:i]).lower() for i in range(1, len(segs)))
-                (dir_paths if is_dir else file_paths).add(low)
-                plan.append((info, rel, is_dir))
-            if file_paths & (dir_paths | implicit_dirs):
-                raise ArchiveError("ZIP_UNSAFE_PATH", "File/directory prefix conflict inside ZIP")
+            plan, plan_err = _inputs.plan_zip_entries(zf.infolist(), max_entries, max_extract_bytes)
+            if plan_err is not None or plan is None:
+                raise ArchiveError(plan_err[0], plan_err[1])
             actual_bytes = 0
             for info, rel, is_dir in plan:
                 dst = os.path.join(stage_dir, *rel.split("/"))
                 os.makedirs(dst if is_dir else os.path.dirname(dst), exist_ok=True)
-                if not is_dir:
-                    with zf.open(info, "r") as src, open(dst, "wb") as out_fh:
-                        while chunk := src.read(CHUNK_SIZE):
-                            if (actual_bytes := actual_bytes + len(chunk)) > max_extract_bytes:
-                                raise ArchiveError("ZIP_TOO_LARGE", "Actual extracted bytes exceed limit")
-                            out_fh.write(chunk)
+                if is_dir:
+                    continue
+                entry_bytes = 0
+                with zf.open(info, "r") as src, open(dst, "wb") as out_fh:
+                    while chunk := src.read(min(CHUNK_SIZE, max_extract_bytes - actual_bytes + 1)):
+                        entry_bytes += len(chunk)
+                        if (actual_bytes := actual_bytes + len(chunk)) > max_extract_bytes:
+                            raise ArchiveError("ZIP_TOO_LARGE", "Actual extracted bytes exceed limit")
+                        out_fh.write(chunk)
+                if entry_bytes != info.file_size:
+                    raise ArchiveError("ZIP_BAD_ARCHIVE", f"Extracted size mismatch for {rel}")
     except ArchiveError:
         raise
     except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, OSError) as exc:
@@ -179,6 +203,11 @@ def _flatten_and_validate_markdown(stage_dir: str) -> None:
         for child in os.listdir(tmp_wrap):
             os.rename(os.path.join(tmp_wrap, child), os.path.join(stage_dir, child))
         os.rmdir(tmp_wrap)
+    for cur, _dirs, _files in os.walk(stage_dir, topdown=False):
+        if cur != stage_dir and not os.listdir(cur):
+            os.rmdir(cur)
+    if any(entry.lower() == MANIFEST_NAME for entry in os.listdir(stage_dir)):
+        raise ArchiveError("ZIP_INVALID_OUTPUT", f"Archive must not contain {MANIFEST_NAME}")
     md_paths = [os.path.relpath(os.path.join(r, f), stage_dir) for r, _, fs in os.walk(stage_dir) for f in fs if f.lower() == "full.md"]
     if len(md_paths) != 1 or md_paths[0].lower() != "full.md":
         raise ArchiveError("ZIP_INVALID_OUTPUT", "Archive must contain a unique full.md at output root")
@@ -205,10 +234,32 @@ def is_valid_manifest(manifest_path: str) -> dict[str, object] | None:
             d = json.load(fh)
     except (ArchiveError, OSError, ValueError):
         return None
-    ok = (isinstance(d, dict) and d.get("tool") == "mineru_cloud" and d.get("schema_version") == 1
-          and d.get("markdown_file") == "full.md" and isinstance(d.get("source_sha256"), str) and bool(d["source_sha256"])
-          and isinstance(d.get("model_version"), str) and bool(d["model_version"]) and isinstance(d.get("is_ocr"), bool))
+    ok = (
+        isinstance(d, dict) and d.get("tool") == "mineru_cloud"
+        and type(d.get("schema_version")) is int and d.get("schema_version") == MANIFEST_SCHEMA_VERSION
+        and d.get("markdown_file") == "full.md"
+        and isinstance(d.get("source_sha256"), str) and bool(d["source_sha256"])
+        and isinstance(d.get("model_version"), str) and bool(d["model_version"])
+        and isinstance(d.get("is_ocr"), bool)
+        and _inputs.validate_manifest_files(d.get("files"), MANIFEST_NAME) is not None
+    )
     return d if ok else None
+
+def check_replaceable_output(target_dir: str) -> None:
+    abs_target = os.path.abspath(target_dir)
+    if not check_ancestors_no_reparse(abs_target) or not os.path.isdir(abs_target):
+        raise ArchiveError("OUTPUT_OWNERSHIP_FAILED", f"Refusing overwrite on non-MinerU target: {abs_target}")
+    manifest = is_valid_manifest(os.path.join(abs_target, MANIFEST_NAME))
+    if manifest is None or (expected := _inputs.validate_manifest_files(manifest.get("files"), MANIFEST_NAME)) is None:
+        raise ArchiveError("OUTPUT_OWNERSHIP_FAILED", f"Missing or invalid v2 MinerU manifest: {abs_target}")
+    exp_files, exp_dirs = expected
+    act_files, act_dirs = _scan_dir_inventory(abs_target, exclude_root_manifest=True)
+    unexpected = sorted((act_files - exp_files) | {f"{d}/" for d in (act_dirs - exp_dirs)})
+    missing = sorted((exp_files - act_files) | {f"{d}/" for d in (exp_dirs - act_dirs)})
+    if unexpected or missing:
+        diffs = [f"+{p}" for p in unexpected] + [f"-{p}" for p in missing]
+        extra = f" (+{len(diffs) - 10} more)" if len(diffs) > 10 else ""
+        raise ArchiveError("OUTPUT_OWNERSHIP_FAILED", f"Output inventory mismatch in {abs_target}: {', '.join(diffs[:10])}{extra}")
 
 def should_skip(pdf_path: str, target_dir: str, model_version: str, is_ocr: bool) -> bool:
     try:
@@ -229,8 +280,8 @@ def extract_and_publish_zip(
     zip_path: str, output_root: str, stem: str, source_sha256: str, model_version: str, is_ocr: bool,
     *, force: bool = False, max_entries: int = DEFAULT_MAX_ENTRIES, max_extract_bytes: int = DEFAULT_MAX_EXTRACT_BYTES,
 ) -> str:
-    if not stem or stem in (".", "..") or any(c in stem for c in ("/", "\\", ":", "\x00")):
-        raise ArchiveError("ZIP_UNSAFE_PATH", f"Unsafe output stem: {stem}")
+    if not is_safe_windows_segment(stem):
+        raise ArchiveError("STEM_INVALID", f"Invalid or unsafe output stem: {stem}")
     check_ancestors_no_reparse(out_abs := os.path.abspath(output_root))
     os.makedirs(out_abs, exist_ok=True)
     check_ancestors_no_reparse(out_abs)
@@ -238,17 +289,17 @@ def extract_and_publish_zip(
     try:
         inspect_and_extract_zip(zip_path, stage_dir, max_entries=max_entries, max_extract_bytes=max_extract_bytes)
         _flatten_and_validate_markdown(stage_dir)
+        stage_files, _ = _scan_dir_inventory(stage_dir, exclude_root_manifest=True)
         with open(os.path.join(stage_dir, MANIFEST_NAME), "w", encoding="utf-8", newline="\n") as fh:
-            json.dump({"tool": "mineru_cloud", "schema_version": 1, "source_sha256": source_sha256,
-                       "model_version": model_version, "is_ocr": bool(is_ocr), "markdown_file": "full.md"}, fh, ensure_ascii=False, indent=2)
+            json.dump({"tool": "mineru_cloud", "schema_version": MANIFEST_SCHEMA_VERSION, "source_sha256": source_sha256,
+                       "model_version": model_version, "is_ocr": bool(is_ocr), "markdown_file": "full.md", "files": sorted(stage_files)},
+                      fh, ensure_ascii=False, indent=2)
             fh.write("\n")
-        if not os.path.lexists(target_dir):
+        if not check_ancestors_no_reparse(target_dir):
             os.rename(stage_dir, target_dir); return target_dir
         if not force:
             raise ArchiveError("TARGET_EXISTS", f"Output target already exists without --force: {target_dir}")
-        check_tree_no_reparse(target_dir)
-        if not os.path.isdir(target_dir) or is_valid_manifest(os.path.join(target_dir, MANIFEST_NAME)) is None:
-            raise ArchiveError("OUTPUT_OWNERSHIP_FAILED", f"Refusing --force on non-MinerU directory: {target_dir}")
+        check_replaceable_output(target_dir)
         backup_dir = os.path.join(out_abs, f".mineru_bak_{uuid.uuid4().hex[:10]}")
         os.rename(target_dir, backup_dir)
         try:
@@ -268,6 +319,8 @@ def download_and_publish(
     *, force: bool = False, max_zip_bytes: int = DEFAULT_MAX_ZIP_BYTES, max_entries: int = DEFAULT_MAX_ENTRIES,
     max_extract_bytes: int = DEFAULT_MAX_EXTRACT_BYTES, timeout: float = 120.0, allow_insecure_loopback: bool = False,
 ) -> str:
+    if not is_safe_windows_segment(stem):
+        raise ArchiveError("STEM_INVALID", f"Invalid or unsafe output stem: {stem}")
     check_ancestors_no_reparse(out_abs := os.path.abspath(output_root))
     os.makedirs(out_abs, exist_ok=True)
     fd, tmp_zip = tempfile.mkstemp(prefix=".mineru_dl_", suffix=".zip", dir=out_abs)
