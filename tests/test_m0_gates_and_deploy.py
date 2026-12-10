@@ -68,7 +68,10 @@ def make_valid_repo(repo_dir: Path) -> None:
     )
     write_utf8(repo_dir / "AGENTS.md", "# Rules\n\nKeep files concise.\n")
     write_utf8(repo_dir / "CLAUDE.md", "@AGENTS.md\n")
-    write_utf8(repo_dir / "THIRD_PARTY.md", "# Third Party\n\nMIT notices.\n")
+    write_utf8(
+        repo_dir / "THIRD_PARTY.md",
+        "# Third Party\n\nMIT notices: task-research-workflow-configuration.\n",
+    )
     write_utf8(repo_dir / "scripts" / "ok.py", "def ok():\n    return 1\n")
     write_utf8(repo_dir / "tests" / "test_ok.py", "def test_ok():\n    assert True\n")
     make_valid_plugin(repo_dir / "plugin")
@@ -131,28 +134,23 @@ class TestM0GatesAndDeploy(unittest.TestCase):
             self.assertNotEqual(run_py(CHECK_GATES, "--plugin-dir", str(pdir)).returncode, 0)
 
     def test_skill_md_negative_cases(self) -> None:
+        bad_headers = (
+            'name: wrong-slug\ndescription: "Valid"',
+            "name: research-workflow\ndescription: # TODO",
+            'name: research-workflow\ndescription: ""',
+            'name:research-workflow\ndescription: "Valid"',
+            'name: research-workflow\ndescription: "bad \\q"',
+            'name: research-workflow\ndescription: "foo\\"',
+        )
         with tempfile.TemporaryDirectory() as tmp:
             pdir = Path(tmp) / "plugin"
             make_valid_plugin(pdir)
             skill = pdir / "skills" / "research-workflow" / "SKILL.md"
-
-            write_utf8(
-                skill,
-                '---\nname: wrong-slug\ndescription: "Valid"\n---\n\nBody\n',
-            )
-            self.assertNotEqual(run_py(CHECK_GATES, "--plugin-dir", str(pdir)).returncode, 0)
-
-            write_utf8(
-                skill,
-                "---\nname: research-workflow\ndescription: # TODO\n---\n\nBody\n",
-            )
-            self.assertNotEqual(run_py(CHECK_GATES, "--plugin-dir", str(pdir)).returncode, 0)
-
-            write_utf8(
-                skill,
-                '---\nname: research-workflow\ndescription: ""\n---\n\nBody\n',
-            )
-            self.assertNotEqual(run_py(CHECK_GATES, "--plugin-dir", str(pdir)).returncode, 0)
+            for hdr in bad_headers:
+                write_utf8(skill, f"---\n{hdr}\n---\n\nBody\n")
+                self.assertNotEqual(
+                    run_py(CHECK_GATES, "--plugin-dir", str(pdir)).returncode, 0, hdr
+                )
 
     def test_plugin_disallowed_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -165,27 +163,20 @@ class TestM0GatesAndDeploy(unittest.TestCase):
                 )
 
     def test_repo_negative_cases(self) -> None:
+        cases = (
+            ("r_long_py", "scripts/big.py", "x = 1\n" * 351),
+            ("r_long_agents", "AGENTS.md", "line\n" * 101),
+            ("r_junk", "scripts/utils.py", "x = 1\n"),
+            ("r_pyproject", "pyproject.toml", "[project]\nname = 'bad'\n"),
+        )
         with tempfile.TemporaryDirectory() as tmp:
-            r_long_py = Path(tmp) / "r_long_py"
-            make_valid_repo(r_long_py)
-            write_utf8(r_long_py / "scripts" / "big.py", "x = 1\n" * 351)
-            self.assertNotEqual(
-                run_py(CHECK_GATES, "--repo-root", str(r_long_py)).returncode, 0
-            )
-
-            r_long_agents = Path(tmp) / "r_long_agents"
-            make_valid_repo(r_long_agents)
-            write_utf8(r_long_agents / "AGENTS.md", "line\n" * 101)
-            self.assertNotEqual(
-                run_py(CHECK_GATES, "--repo-root", str(r_long_agents)).returncode, 0
-            )
-
-            r_junk = Path(tmp) / "r_junk"
-            make_valid_repo(r_junk)
-            write_utf8(r_junk / "scripts" / "utils.py", "x = 1\n")
-            self.assertNotEqual(
-                run_py(CHECK_GATES, "--repo-root", str(r_junk)).returncode, 0
-            )
+            for name, rel, content in cases:
+                rdir = Path(tmp) / name
+                make_valid_repo(rdir)
+                write_utf8(rdir / rel, content)
+                self.assertNotEqual(
+                    run_py(CHECK_GATES, "--repo-root", str(rdir)).returncode, 0, name
+                )
 
     def test_secret_leak_intercepted_without_echo(self) -> None:
         fake_ghp = "ghp_" + "A" * 36
@@ -254,6 +245,16 @@ class TestM0GatesAndDeploy(unittest.TestCase):
             self.assertNotEqual(extra_fail.returncode, 0)
             self.assertTrue(extra_file.exists())
 
+    def test_deploy_rejects_invalid_source_plugin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src_plugin"
+            tgt = Path(tmp) / "dest" / "academic-research-suite"
+            make_valid_plugin(src)
+            write_utf8(src / "plugin.json", "{invalid json\n")
+            proc = run_py(DEPLOY_PLUGIN, "--source", str(src), "--target", str(tgt), "--apply")
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse(os.path.lexists(tgt))
+
     @unittest.skipUnless(os.name == "nt", "Windows Junction test")
     def test_junction_rejected_by_deploy_and_gates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -280,7 +281,7 @@ class TestM0GatesAndDeploy(unittest.TestCase):
             )
 
             real_tgt = base / "real_tgt_dir"
-            real_tgt.mkdir()
+            make_valid_plugin(real_tgt)
             tgt_junc = base / "tgt_junc"
             mk2 = subprocess.run(
                 ["cmd", "/c", "mklink", "/J", str(tgt_junc), str(real_tgt)],
@@ -289,27 +290,24 @@ class TestM0GatesAndDeploy(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(mk2.returncode, 0, mk2.stderr)
-            self.assertNotEqual(
-                run_py(
-                    DEPLOY_PLUGIN,
-                    "--source",
-                    str(real_plugin),
-                    "--target",
-                    str(tgt_junc),
-                    "--apply",
-                ).returncode,
-                0,
+            tgt_proc = run_py(
+                DEPLOY_PLUGIN, "--source", str(real_plugin), "--target", str(tgt_junc), "--apply"
             )
+            self.assertNotEqual(tgt_proc.returncode, 0)
+            self.assertIn("reparse", tgt_proc.stderr.lower())
 
     def test_overlapping_target_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "bundle" / "plugin"
             make_valid_plugin(src)
-            for bad_tgt in (src, src / "nested", src.parent):
+            bad_targets = [str(src), str(src / "nested"), str(src.parent)]
+            if os.name == "nt":
+                bad_targets.append("\\\\?\\" + str(src))
+            for bad_tgt in bad_targets:
                 proc = run_py(
-                    DEPLOY_PLUGIN, "--source", str(src), "--target", str(bad_tgt)
+                    DEPLOY_PLUGIN, "--source", str(src), "--target", bad_tgt
                 )
-                self.assertNotEqual(proc.returncode, 0)
+                self.assertNotEqual(proc.returncode, 0, bad_tgt)
 
     def test_rename_failure_cleans_staging_and_leaves_no_target(self) -> None:
         deploy_mod = load_deploy_module()
@@ -328,7 +326,9 @@ class TestM0GatesAndDeploy(unittest.TestCase):
 
             with (
                 mock.patch.object(deploy_mod.tempfile, "mkdtemp", side_effect=tracking_mkdtemp),
-                mock.patch.object(deploy_mod.os, "rename", side_effect=OSError("disk error")),
+                mock.patch.object(
+                    deploy_mod.os, "rename", side_effect=OSError("disk error")
+                ) as rename_mock,
             ):
                 rc = deploy_mod.main(
                     ["--source", str(src), "--target", str(tgt), "--apply"]
@@ -338,6 +338,7 @@ class TestM0GatesAndDeploy(unittest.TestCase):
             self.assertFalse(os.path.lexists(tgt))
             self.assertEqual(len(created_stages), 1)
             self.assertFalse(os.path.lexists(created_stages[0]))
+            rename_mock.assert_called_once()
 
 
 if __name__ == "__main__":
