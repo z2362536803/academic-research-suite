@@ -8,6 +8,7 @@ import ctypes
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -20,13 +21,7 @@ ERROR_FILE_NOT_FOUND = 2
 ERROR_PATH_NOT_FOUND = 3
 
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-REQUIRED_FILES = frozenset(
-    {
-        "plugin.json",
-        "README.md",
-        "skills/research-workflow/SKILL.md",
-    }
-)
+REQUIRED_FILES = frozenset({"plugin.json", "README.md", "skills/research-workflow/SKILL.md"})
 
 if os.name == "nt":
     _KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -37,9 +32,25 @@ else:
     _GET_FILE_ATTRS = None
 
 
+def _strip_win_extended_prefix(path: str) -> str:
+    if path.startswith("\\\\?\\"):
+        rest = path[4:]
+        if rest[:4].upper() == "UNC\\":
+            return "\\\\" + rest[4:]
+        if len(rest) >= 3 and rest[1:3] == ":\\":
+            return rest
+    return path
+
+
 def norm_cmp(path: str) -> str:
     abs_p = os.path.abspath(path)
-    return os.path.normcase(abs_p) if os.name == "nt" else abs_p
+    if os.name == "nt":
+        abs_p = _strip_win_extended_prefix(abs_p)
+    real_p = os.path.realpath(abs_p)
+    if os.name == "nt":
+        real_p = _strip_win_extended_prefix(real_p)
+        return os.path.normcase(real_p)
+    return real_p
 
 
 def inspect_path(path: str) -> tuple[bool, bool]:
@@ -90,9 +101,7 @@ def scan_tree_no_reparse(root_dir: str) -> tuple[set[str], set[str]]:
                 entry_path = entry.path
                 exists, is_rep = inspect_path(entry_path)
                 if is_rep:
-                    raise ValueError(
-                        f"Reparse point or symlink rejected: {entry_path}"
-                    )
+                    raise ValueError(f"Reparse point or symlink rejected: {entry_path}")
                 if not exists:
                     raise ValueError(f"Missing entry during scan: {entry_path}")
                 rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
@@ -151,21 +160,18 @@ def validate_source_payload(source_abs: str) -> tuple[set[str], set[str]]:
 
     missing_req = REQUIRED_FILES - rel_files
     if missing_req:
-        raise ValueError(
-            f"Missing required plugin file(s): {', '.join(sorted(missing_req))}"
-        )
+        raise ValueError(f"Missing required plugin file(s): {', '.join(sorted(missing_req))}")
 
     extra_dirs = rel_dirs - expected_dirs
     if extra_dirs:
-        raise ValueError(
-            f"Extra or empty directory not allowed: {', '.join(sorted(extra_dirs))}"
-        )
+        raise ValueError(f"Extra or empty directory not allowed: {', '.join(sorted(extra_dirs))}")
     return rel_dirs, rel_files
 
 
-def validate_target_safety(
-    target_abs: str, source_abs: str, repo_root_abs: str
-) -> bool:
+def validate_target_safety(target_abs: str, source_abs: str, repo_root_abs: str) -> bool:
+    target_exists = check_ancestors_no_reparse(target_abs)
+    check_ancestors_no_reparse(repo_root_abs)
+
     norm_target = norm_cmp(target_abs)
     norm_source = norm_cmp(source_abs)
     norm_repo = norm_cmp(repo_root_abs)
@@ -173,14 +179,10 @@ def validate_target_safety(
     if os.path.dirname(norm_target) == norm_target:
         raise ValueError(f"Refusing drive/filesystem root as target: {target_abs}")
     if paths_overlap(norm_target, norm_source):
-        raise ValueError(
-            f"Target must not overlap with source: {target_abs} vs {source_abs}"
-        )
+        raise ValueError(f"Target must not overlap with source: {target_abs} vs {source_abs}")
     if paths_overlap(norm_target, norm_repo):
-        raise ValueError(
-            f"Target must not overlap with repo root: {target_abs} vs {repo_root_abs}"
-        )
-    return check_ancestors_no_reparse(target_abs)
+        raise ValueError(f"Target must not overlap with repo root: {target_abs} vs {repo_root_abs}")
+    return target_exists
 
 
 def select_stage_base(target_abs: str) -> str:
@@ -207,9 +209,7 @@ def select_stage_base(target_abs: str) -> str:
         if exists and os.path.isdir(cand):
             return cand
 
-    raise ValueError(
-        f"Cannot find safe staging directory on same volume outside {target_parent}"
-    )
+    raise ValueError(f"Cannot find safe staging directory on same volume outside {target_parent}")
 
 
 def read_bytes(path: str) -> bytes:
@@ -218,12 +218,8 @@ def read_bytes(path: str) -> bytes:
 
 
 def verify_tree_match(
-    dir_a: str,
-    dirs_a: set[str],
-    files_a: set[str],
-    dir_b: str,
-    dirs_b: set[str],
-    files_b: set[str],
+    dir_a: str, dirs_a: set[str], files_a: set[str],
+    dir_b: str, dirs_b: set[str], files_b: set[str],
 ) -> tuple[list[str], list[str], list[str], list[str]]:
     missing = sorted(files_a - files_b)
     extra = sorted(files_b - files_a)
@@ -238,10 +234,7 @@ def verify_tree_match(
 
 
 def deploy_new_target(
-    source_abs: str,
-    source_dirs: set[str],
-    source_files: set[str],
-    target_abs: str,
+    source_abs: str, source_dirs: set[str], source_files: set[str], target_abs: str
 ) -> int:
     stage_base = select_stage_base(target_abs)
     stage_dir = tempfile.mkdtemp(prefix="deploy_stage_", dir=stage_base)
@@ -279,9 +272,7 @@ def main(argv: list[str] | None = None) -> int:
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     default_source = os.path.join(repo_root, "plugin")
 
-    parser = argparse.ArgumentParser(
-        description="Safe M0 plugin deployer (dry-run by default)."
-    )
+    parser = argparse.ArgumentParser(description="Safe M0 plugin deployer (dry-run by default).")
     parser.add_argument("--source", default=default_source)
     parser.add_argument("--target", default=DEFAULT_TARGET)
     parser.add_argument("--apply", action="store_true")
@@ -292,6 +283,14 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         source_dirs, source_files = validate_source_payload(source_abs)
+        gates_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "check_gates.py")
+        proc = subprocess.run(
+            [sys.executable, "-I", "-B", gates_script, "--plugin-dir", source_abs],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+        )
+        if proc.returncode != 0:
+            detail = proc.stderr.strip() or proc.stdout.strip()
+            raise ValueError(f"Source payload failed check_gates:\n{detail}")
         target_exists = validate_target_safety(target_abs, source_abs, repo_root)
 
         if not target_exists:
@@ -303,10 +302,7 @@ def main(argv: list[str] | None = None) -> int:
             return deploy_new_target(source_abs, source_dirs, source_files, target_abs)
 
         if not os.path.isdir(target_abs):
-            print(
-                f"ERROR: Target exists and is not a directory: {target_abs}",
-                file=sys.stderr,
-            )
+            print(f"ERROR: Target exists and is not a directory: {target_abs}", file=sys.stderr)
             return 1
 
         target_dirs, target_files = scan_tree_no_reparse(target_abs)
@@ -318,14 +314,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         print(f"ERROR: Target differs from source ({target_abs}):", file=sys.stderr)
-        if missing:
-            print(f"  missing: {', '.join(missing)}", file=sys.stderr)
-        if extra:
-            print(f"  extra: {', '.join(extra)}", file=sys.stderr)
-        if modified:
-            print(f"  modified: {', '.join(modified)}", file=sys.stderr)
-        if extra_dirs:
-            print(f"  dir mismatch: {', '.join(extra_dirs)}", file=sys.stderr)
+        for label, items in (
+            ("missing", missing), ("extra", extra), ("modified", modified), ("dir mismatch", extra_dirs)
+        ):
+            if items:
+                print(f"  {label}: {', '.join(items)}", file=sys.stderr)
         return 1
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
