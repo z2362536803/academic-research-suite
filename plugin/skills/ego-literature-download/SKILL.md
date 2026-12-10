@@ -26,7 +26,9 @@ description: "通过 D 盘已验证的 ego-lite 文献下载层（lit-fetch.mjs 
 - `cooldownMs >= 20000`：同一出版社连续两篇之间强制冷却至少 20 秒。
 - `dailyQuota <= 30`：本地自然日总配额上限 30 篇，由 `D:\ego-skills\quota-ledger.json` 跨进程守护。
 - `perPublisherCircuitBreak = 2`：同一出版社连续失败 2 次立即熔断本批该社剩余篇目（标记 `publisher_circuit_broken`），单篇失败不阻断其他出版社。
-- **OTP / CAPTCHA / WebVPN 过期处理**：遇到需要人工扫码、短信 OTP、复杂人机验证或学校 WebVPN 登录态失效时，**立即暂停并把同一 `TaskSpace` 交由用户手工处理**，切勿高频重试、换出口 IP 或修改指纹规避拦截。
+- **批跑无交互暂停与认证墙处置**：`ego-browser nodejs -e "await import('file:///D:/ego-skills/lit-fetch.mjs')"` 一旦启动，受保护桥脚本会顺序跑完批循环并在批末自动关闭其 `TaskSpace`，**无法在批循环中途交互式暂停**。遇到 OTP / CAPTCHA / WebVPN 登录墙时，**严禁**高频重试、换出口 IP 或修改指纹规避拦截，必须按以下规程操作：
+  1. **登录态不确定时先探针**：机构或 WebVPN 登录态不确定时，先用单篇批次（`maxBatch = 1`）探针运行，或先打开受监督的 `ego-browser` `TaskSpace` 确认已有效登录，再执行多篇批下载。
+  2. **批中遇墙止损并切受监督单篇**：批跑途中遇到 OTP / CAPTCHA / WebVPN 登录墙时，立即终止批进程（或依赖 `perPublisherCircuitBreak = 2` 自动熔断兜底），切换为保留页面的受监督单篇 `ego-browser` `TaskSpace` 交由用户手工认证；**仅在用户完成认证后**，才恢复后续批下载。
 
 ## 串行执行与交接规程
 
@@ -37,15 +39,18 @@ ego-browser nodejs -e "await import('file:///D:/ego-skills/lit-fetch.mjs')"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
-2. **DOI + 完整标题双重身份验真**：`verify_pdf.py` 对将 DOI 印在页眉的版式（如 IEEE）只传 `--doi` 会误判 `unresolved`，因此校验单篇 PDF 时**必须同时传入 `--doi` 与完整 `--title`**：
+2. **独立只读 `verify_pdf.py` 双字段验真**：`D:\ego-skills\ego-literature-download\scripts\verify_pdf.py` 内部采用 `any(matches)` 判定 `matched`，而 `lit-fetch.mjs` 会把 `matched` 映射为 `file_status: "success"` 且其汇总结果 JSON 仅暴露 `title_match`、未暴露 `doi_match`。因此仅凭 `file_status == "success"` 可能在 `title_match == true` 但 `doi_match == false` 时发生误放行。交接给 MinerU 前，必须**直接复用只读 `verify_pdf.py` 输出（严禁修改 `D:\ego-skills` 下任何文件）**独立核验：
 
 ```powershell
-& 'D:\ego-skills\.venv\Scripts\python.exe' -I -B 'D:\ego-skills\ego-literature-download\scripts\verify_pdf.py' 'D:\ego-skills\downloads\example.pdf' --doi '10.xxxx/example' --title "Full Exact Article Title"
+& 'D:\ego-skills\.venv\Scripts\python.exe' 'D:\ego-skills\ego-literature-download\scripts\verify_pdf.py' '<pdf_path>' --doi '<doi>' --title '<full_title>'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
 3. **MinerU 交接硬门禁**：
-   - **仅 `file_status == "success"`**（PDF 结构有效且身份 `matched`）的 `file.path` 才允许交给 `tools/mineru_cloud.py` 解析与精读。
+   - **第一前置条件**：批汇总结果中必须首先满足 `file_status == "success"`。
+   - **双字段正向确认（有 DOI 篇目）**：对上述只读 `verify_pdf.py` 输出，必须同时确认 **`doi_match == true` 且 `title_match == true`**，才允许将 `<pdf_path>` 传入 `tools/mineru_cloud.py`。
+   - **单字段命中视作 `unverified`**：若仅单字段命中（例如仅 `title_match == true` 且 `doi_match == false`，或仅 `doi_match == true` 且 `title_match == false`），**必须视作 `unverified` 并立即停止**，经人工视觉核对并获得用户明确确认后，方可上传至 MinerU。
+   - **无 DOI 篇目**：若论文确实无 DOI，必须完成 `title_match == true`、题录信息人工视觉核对（作者、年份、刊物）及用户明确确认后，方可上传至 MinerU。
    - 处于 `unverified` 或 `missing` 的结果**必须如实保留状态**，**严禁**静默当作已获取或传入 MinerU / 写作环节。
 
 详细输入 JSON 架构、状态枚举表与已知出版社排坑说明见 [rate-limit-and-bridge.md](references/rate-limit-and-bridge.md)。

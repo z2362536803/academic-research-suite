@@ -20,8 +20,18 @@ description: "M1 学术科研工作流统一路由入口：根据用户科研需
 ## 硬门禁与数据交接红线（必须严格执行）
 
 ### 1. 下载 -> MinerU 解析交接门禁
-- **仅允许 `file_status == "success"` 的 PDF 进入 MinerU 云端解析**。
-- 处于 `unverified`（文件存在但未通过 DOI + 标题双重身份核验）或 `missing`（未落盘）的条目，**严禁**静默降级或当作「已获取」传给 MinerU 或下游阅读。
+- **第一前置条件与独立双字段复核**：仅允许批汇总结果 `file_status == "success"` 的条目进入复核；由于 `D:\ego-skills\ego-literature-download\scripts\verify_pdf.py` 内部采用 `any(matches)` 判定 `matched` 且 `lit-fetch.mjs` 结果 JSON 仅暴露 `title_match`、未暴露 `doi_match`，`file_status == "success"` 可能在 `title_match == true` 而 `doi_match == false` 时出现。因此传入 `tools/mineru_cloud.py` 前，**必须在保留 `D:\ego-skills` 严格只读（不修改其中任何文件）的前提下**，直接运行以下命令并复用其只读输出：
+
+```powershell
+& 'D:\ego-skills\.venv\Scripts\python.exe' 'D:\ego-skills\ego-literature-download\scripts\verify_pdf.py' '<pdf_path>' --doi '<doi>' --title '<full_title>'
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+```
+
+- **放行与拦截判定**：
+  - **有 DOI 论文**：必须确认 **同时满足 `doi_match == true` 且 `title_match == true`**，才允许将 PDF 交给 `tools/mineru_cloud.py`。
+  - **单字段命中一律视作 `unverified`**：若仅 `title_match == true` 且 `doi_match == false`（或仅 `doi_match == true` 且 `title_match == false`），**必须视作 `unverified` 并立即停止**，经人工视觉核对并获得用户明确确认后方可上传 MinerU。
+  - **无 DOI 论文**：若论文不存在 DOI，必须完成 `title_match == true`、题录信息人工视觉核对（作者、年份、刊物）以及用户明确确认后方可上传 MinerU。
+- 处于 `unverified`（文件存在但未通过上述身份核验）或 `missing`（未落盘）的条目，**严禁**静默降级或当作「已获取」传给 MinerU 或下游阅读。
 
 ### 2. MinerU 云端解析前确认与限制
 - 调用 `plugin/tools/mineru_cloud.py` 会将本地 PDF 上传至 MinerU 云端（`https://mineru.net:443/api/v4`）。**每次发起上传解析前必须先获得用户明确确认**，并确认已配置 `MINERU_API_TOKEN`（推荐 `$env:MINERU_API_TOKEN` 或 `--env-file`，未配置时兜底读取工作目录 `.env`）。
