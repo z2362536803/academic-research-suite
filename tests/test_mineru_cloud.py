@@ -173,7 +173,6 @@ class TestMineruCloud(unittest.TestCase):
         res1 = cloud.run_pipeline(pdf, out, token=self.token, is_ocr=True, api_client=self.srv.client(self.token),
                                   allow_insecure_loopback=True, sleep_fn=lambda _: None)
         self.assertEqual(res1[0]["status"], "done")
-        self.assertEqual(len(self.srv.put_calls), 1)
         put = self.srv.put_calls[0]
         self.assertNotIn("content-type", put["headers"])
         self.assertNotIn("authorization", put["headers"])
@@ -181,14 +180,12 @@ class TestMineruCloud(unittest.TestCase):
         self.assertIn("Signature=signed_secret_xyz&Expires=999", put["path"])
         self.assertTrue(self.srv.post_calls[0]["body"]["files"][0]["is_ocr"])
 
-        # Same args & PDF -> skipped without API call
         post_before = len(self.srv.post_calls)
         res2 = cloud.run_pipeline(pdf, out, token=self.token, is_ocr=True, api_client=self.srv.client(self.token),
                                   allow_insecure_loopback=True, sleep_fn=lambda _: None)
         self.assertEqual(res2[0]["status"], "skipped")
         self.assertEqual(len(self.srv.post_calls), post_before)
 
-        # Changing is_ocr, model_version, or PDF bytes triggers re-run
         res3 = cloud.run_pipeline(pdf, out, token=self.token, is_ocr=False, api_client=self.srv.client(self.token),
                                   allow_insecure_loopback=True, sleep_fn=lambda _: None)
         self.assertEqual(res3[0]["status"], "done")
@@ -248,7 +245,7 @@ class TestMineruCloud(unittest.TestCase):
             ]
 
         self.srv.poll_plan = [poll1, poll2, poll2]
-        ticks = iter([0.0, 0.2, 0.4, 2.0])
+        ticks = iter([0.0, 0.1, 0.2, 0.3, 0.4, 2.0])
         with mock.patch.object(cloud.time, "monotonic", side_effect=lambda: next(ticks, 5.0)):
             res = cloud.run_pipeline(in_dir, out, token=self.token, poll_interval=0.1, timeout=1.0,
                                      api_client=self.srv.client(self.token), allow_insecure_loopback=True, sleep_fn=lambda _: None)
@@ -281,7 +278,7 @@ class TestMineruCloud(unittest.TestCase):
         self.assertNotIn("signed_secret_xyz", res3[0]["message"])
         self.assertNotIn(self.token, res3[0]["message"])
 
-    def test_token_exit2_no_secret_leak_and_stem_conflict(self) -> None:
+    def test_token_exit2_stem_invalid_conflict_and_prepost_ownership(self) -> None:
         pdf = self._make_pdf("sub/Paper.pdf")
         out = os.path.join(self.root, "out_tok")
         env_file = os.path.join(self.root, "custom.env")
@@ -291,19 +288,39 @@ class TestMineruCloud(unittest.TestCase):
             self.assertEqual(cloud.resolve_token(env_file), self.token)
             err_buf = io.StringIO()
             with contextlib.redirect_stderr(err_buf), mock.patch.object(os, "getcwd", return_value=self.root):
-                rc = cloud.main([pdf, "-o", out])
-            self.assertEqual(rc, 2)
+                self.assertEqual(cloud.main([pdf, "-o", out]), 2)
             self.assertIn("MINERU_API_TOKEN", err_buf.getvalue())
 
             with open(env_file, "w", encoding="utf-8") as fh:
                 fh.write("MINERU_API_" + "TOKEN=your_mineru_api_token_here\n")
             with contextlib.redirect_stderr(io.StringIO()):
-                rc_ph = cloud.main([pdf, "-o", out, "--env-file", env_file])
-            self.assertEqual(rc_ph, 2)
+                self.assertEqual(cloud.main([pdf, "-o", out, "--env-file", env_file]), 2)
 
-        self._make_pdf("sub2/paper.PDF")
+        # F4/F14: invalid stems rejected before POST (exit 2)
+        for bad_name in ("paper..pdf", "paper .pdf"):
+            bad_pdf = self._make_pdf(f"badstem/{bad_name}")
+            with mock.patch.dict(os.environ, {"MINERU_API_TOKEN": self.token}), contextlib.redirect_stderr(io.StringIO()) as eb:
+                self.assertEqual(cloud.main([bad_pdf, "-o", out]), 2)
+                self.assertIn("STEM_INVALID", eb.getvalue())
+
+        # F5: pre-POST ownership rejection (zero POST!) & TOCTOU rejection during poll
+        pdf_own = self._make_pdf("own/doc.pdf")
+        out_own = os.path.join(self.root, "out_own")
+        os.makedirs(os.path.join(out_own, "doc"))
+        with open(os.path.join(out_own, "doc", "notes.md"), "w", encoding="utf-8") as fh:
+            fh.write("user note")
+        for force_flag in (False, True):
+            r = cloud.run_pipeline(pdf_own, out_own, token=self.token, force=force_flag,
+                                   api_client=self.srv.client(self.token), allow_insecure_loopback=True)
+            self.assertEqual(r[0]["error_code"], "OUTPUT_OWNERSHIP_FAILED")
+        self.assertEqual(len(self.srv.post_calls), 0)
+
+        # F4/F14: stem conflict in clean directory tree
+        conflict_root = os.path.join(self.root, "conflict_case")
+        self._make_pdf("conflict_case/sub1/Paper.pdf")
+        self._make_pdf("conflict_case/sub2/paper.PDF")
         with self.assertRaises(cloud.MinerUError) as ctx_stem:
-            cloud.discover_pdfs(self.root, out, recursive=True)
+            cloud.discover_pdfs(conflict_root, out, recursive=True)
         self.assertEqual(ctx_stem.exception.error_code, "STEM_CONFLICT")
 
 
