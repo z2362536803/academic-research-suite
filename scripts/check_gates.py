@@ -13,17 +13,23 @@ import subprocess
 import sys
 
 
-def _load_payload_policy():
-    policy_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "payload_policy.py")
-    spec = importlib.util.spec_from_file_location("payload_policy", policy_path)
+def _load_sibling(filename: str, required: bool = True):
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), filename)
+    if not required:
+        exists, is_rep, _ = policy.inspect_path(path)
+        if is_rep:
+            raise ValueError(f"Reparse point or symlink rejected: {path}")
+        if not exists or not os.path.isfile(path):
+            return None
+    spec = importlib.util.spec_from_file_location(filename[:-3], path)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"Cannot load payload_policy.py from {policy_path}")
+        raise RuntimeError(f"Cannot load {filename} from {path}")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-policy = _load_payload_policy()
+policy = _load_sibling("payload_policy.py")
 
 ALLOWED_PLUGIN_KEYS = frozenset({
     "name", "displayName", "version", "description", "logo",
@@ -47,9 +53,8 @@ def is_placeholder(value: str) -> bool:
     if not s or (s.startswith("<") and s.endswith(">") and len(s) >= 2):
         return True
     low = s.lower()
-    return (
-        "placeholder" in low or "change_me" in low or "changeme" in low
-        or bool(re.search(r"your_[a-z0-9_]*_here", s, re.IGNORECASE))
+    return any(k in low for k in ("placeholder", "change_me", "changeme")) or bool(
+        re.search(r"your_[a-z0-9_]*_here", s, re.IGNORECASE)
     )
 
 
@@ -134,11 +139,7 @@ def check_git_tracked_paths(repo_root: str, errors: list[str]) -> None:
         return
     if not exists:
         return
-    proc = subprocess.run(
-        ["git", "-C", repo_root, "ls-files", "-z"],
-        capture_output=True,
-        check=False,
-    )
+    proc = subprocess.run(["git", "-C", repo_root, "ls-files", "-z"], capture_output=True, check=False)
     if proc.returncode != 0:
         detail = proc.stderr.decode("utf-8", errors="replace").strip()
         errors.append(f"git ls-files failed for {repo_root}: {detail}")
@@ -149,12 +150,8 @@ def check_git_tracked_paths(repo_root: str, errors: list[str]) -> None:
         rel = raw_item.decode("utf-8", errors="surrogateescape").replace("\\", "/")
         parts_low = [part.lower() for part in rel.split("/")]
         base_low = parts_low[-1]
-        if (
-            base_low == ".env"
-            or (base_low.startswith(".env.") and base_low != ".env.example")
-            or parts_low[0] in (".upstream", "logs", ".venv")
-            or "__pycache__" in parts_low
-        ):
+        if (base_low == ".env" or (base_low.startswith(".env.") and base_low != ".env.example")
+                or parts_low[0] in (".upstream", "logs", ".venv") or "__pycache__" in parts_low):
             errors.append(f"Forbidden git-tracked path: {rel}")
 
 
@@ -210,12 +207,12 @@ def check_repo_root(repo_root: str, errors: list[str]) -> None:
                     validate_py_text(txt, rel, errors)
 
 
-def validate_plugin_json_text(text: str, errors: list[str]) -> None:
+def validate_plugin_json_text(text: str, errors: list[str]) -> str | None:
     try:
         data = policy.parse_strict_json_object(text, "plugin.json")
     except ValueError as exc:
         errors.append(str(exc))
-        return
+        return None
     unknown = set(data.keys()) - ALLOWED_PLUGIN_KEYS
     if unknown:
         errors.append(f"Disallowed plugin.json top-level key(s): {', '.join(sorted(unknown))}")
@@ -229,6 +226,7 @@ def validate_plugin_json_text(text: str, errors: list[str]) -> None:
         errors.append("plugin.json 'suggestedPrompts' must be 1-3 non-empty strings")
     if "disabled" in data and (not isinstance(data["disabled"], bool) or data["disabled"] is True):
         errors.append("plugin.json 'disabled' must not be true or non-boolean")
+    return data["version"].strip() if isinstance(data.get("version"), str) else None
 
 
 def validate_skill_md_text(text: str, rel_path: str, slug: str, errors: list[str]) -> None:
@@ -266,8 +264,9 @@ def validate_skill_md_text(text: str, rel_path: str, slug: str, errors: list[str
         errors.append(f"{rel_path}: markdown body must be non-empty")
 
 
-def check_plugin_dir(plugin_dir: str, errors: list[str]) -> None:
+def check_plugin_dir(plugin_dir: str, errors: list[str]) -> bool:
     _, rel_files = policy.validate_plugin_layout(plugin_dir, errors)
+    ver: str | None = None
     for rel in sorted(rel_files):
         fpath = os.path.join(plugin_dir, *rel.split("/"))
         text = check_text_and_scan_secrets(fpath, rel, errors)
@@ -275,7 +274,7 @@ def check_plugin_dir(plugin_dir: str, errors: list[str]) -> None:
             continue
         parts = rel.split("/")
         if rel == "plugin.json":
-            validate_plugin_json_text(text, errors)
+            ver = validate_plugin_json_text(text, errors)
         elif rel == "README.md":
             if not text.strip():
                 errors.append("README.md must be non-empty")
@@ -286,21 +285,43 @@ def check_plugin_dir(plugin_dir: str, errors: list[str]) -> None:
         elif len(parts) == 4 and parts[0] == "skills" and parts[2] == "references":
             if not text.strip():
                 errors.append(f"{rel}: reference markdown must be non-empty")
+    return bool(ver and re.fullmatch(r"0\.[12]\.\d+(?:[-+].*)?", ver)) and not any(
+        r.startswith(("skills/ars-", "tools/upstream_ars_")) for r in rel_files)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Validate M1 repo and plugin gates.")
+    for stream in (sys.stdout, sys.stderr):
+        getattr(stream, "reconfigure", lambda **_: None)(errors="backslashreplace")
+    parser = argparse.ArgumentParser(description="Validate M2 repo and plugin gates.")
     parser.add_argument("--repo-root")
     parser.add_argument("--plugin-dir")
+    parser.add_argument("--verify-upstream", action="store_true")
+    parser.add_argument("--upstream-dir")
     args = parser.parse_args(argv)
-    if not args.repo_root and not args.plugin_dir:
-        print("ERROR: at least one of --repo-root or --plugin-dir is required", file=sys.stderr)
+    if (not args.repo_root and not args.plugin_dir) or (args.upstream_dir is not None and not args.verify_upstream):
+        print("ERROR: require --repo-root/--plugin-dir, and --upstream-dir requires --verify-upstream", file=sys.stderr)
         return 2
     errors: list[str] = []
-    if args.repo_root:
-        check_repo_root(os.path.abspath(args.repo_root), errors)
-    if args.plugin_dir:
-        check_plugin_dir(os.path.abspath(args.plugin_dir), errors)
+    repo_abs = os.path.abspath(args.repo_root) if args.repo_root else None
+    plugin_abs = os.path.abspath(args.plugin_dir) if args.plugin_dir else None
+    if repo_abs:
+        check_repo_root(repo_abs, errors)
+    is_legacy = check_plugin_dir(plugin_abs, errors) if plugin_abs else False
+    if plugin_abs and os.path.normcase(os.path.realpath(plugin_abs)) == os.path.normcase(os.path.realpath(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugin"))):
+        is_legacy = False
+    try:
+        upstream = _load_sibling("check_upstream_ars.py", required=False)
+    except (OSError, ValueError, RuntimeError) as exc:
+        errors.append(str(exc))
+    else:
+        if upstream is None and (repo_abs or args.verify_upstream or (plugin_abs and not is_legacy)):
+            errors.append("Missing required sibling module: check_upstream_ars.py")
+        elif upstream is not None:
+            repo_lock = upstream.check_repo_upstream(repo_abs, errors) if repo_abs else None
+            if plugin_abs:
+                upstream.check_plugin_upstream(plugin_abs, errors, repo_lock=repo_lock)
+            if args.verify_upstream:
+                upstream.verify_upstream_entity(repo_abs, plugin_abs, args.upstream_dir, errors)
     if errors:
         print(*(f"GATE FAIL: {err}" for err in errors), sep="\n", file=sys.stderr)
         return 1

@@ -1,11 +1,11 @@
 {
   "name": "academic-research-suite",
   "displayName": "Academic Research Suite",
-  "version": "0.2.0",
-  "description": "面向学术科研场景的轻量插件套件（M1 阶段）：保持 0 常驻 MCP 服务，提供 5 个科研技能与纯标准库 MinerU 云端解析工具，按需串联本地文献检索、机构权限 PDF 下载、MinerU 转 Markdown 及 Zotero 本地读写闭环（M2 上游学术技能与 M3 全流程自动编排/双层引文核验暂未启用）。",
+  "version": "0.3.0",
+  "description": "面向学术科研场景的轻量插件套件（M2 阶段）：保持 0 常驻 MCP 服务，提供 9 个科研技能（统一单能力路由、M1 检索/下载/Zotero 闭环及 4 个受控 M2 学术研究/初筛/写作/审稿薄桥接）与 5 个纯标准库工具模块（MinerU 云端解析与上游全闭包离线核验）；M3 全自动四阶段编排与双层引文核验暂未启用。",
   "suggestedPrompts": [
-    "使用 paper-search-cli 检索目标主题文献并整理候选 DOI 与标题清单",
-    "通过 ego-literature-download 下载指定文献并经由 MinerU 云端解析为 Markdown",
-    "用 zotero-cli 查询本地 Zotero 10 文献库，或通过 ego-zotero-connector 将当前论文写入指定分类"
+    "使用 paper-search-cli 检索目标主题文献并整理候选 DOI 与标题清单，或通过 ego-literature-download 获取已选定论文的 PDF",
+    "在人工确认已验真 PDF 后，调用 tools/mineru_cloud.py 上传解析为 Markdown，或使用 zotero-cli 查询本地 Zotero 10 文献库",
+    "通过 ars-deep-research、ars-sr-screener、ars-academic-paper 或 ars-paper-reviewer 在允许的白名单模式下开展文献研究、纳排协议制定、论文写作或审稿评估"
   ]
 }

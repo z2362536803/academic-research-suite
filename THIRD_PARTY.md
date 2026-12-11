@@ -8,7 +8,7 @@
 | 2 | `54yyyu/zotero-mcp`（`zotero-mcp-server`） | `v0.17.5`（M1 接入） | 双协议：MCP 服务与 `zotero-cli` 为 MIT；附带 Zotero Agent 插件（`.xpi`）为 AGPL-3.0-or-later | 仅调用本地 `zotero-cli`（MIT 只读子命令） | **严格双协议隔离**：仅调用本地 `zotero-cli`，**严禁调用 `zotero-cli plugin`**，且**严禁打包、复制或转交**任何包含 AGPL-3.0-or-later 代码的整包 wheel、安装环境或 `.xpi` 插件产物 |
 | 3 | `ego-literature-download`（本机 `D:\ego-skills\ego-literature-download`） | M1 衔接 | MIT | 本地文献下载层衔接调用 | 插件开发与测试阶段对 `D:\ego-skills` 保持只读禁改；实际科研运行时仅通过既有接口顺序衔接调用 |
 | 4 | `deathcats4/ego-zotero-connector` | M1 引入（锁定 `fad9008eaa16730c577956d5981c9166ca30dcdb`） | MIT（`Copyright (c) 2026 ego-zotero-connector contributors`） | 本地隔离路径 `D:\ego-skills\ego-zotero-connector` 按需调用 | 已核验上游 `LICENSE` 原文为 MIT；部署于本机独立隔离目录及独立 Python 3.12 虚拟环境，且已通过离线 `unittest` 与 `node --test` 验证，不打包进插件目录 |
-| 5 | `Imbad0202/academic-research-skills` | M2 引入（**当前 M1 暂未启用**） | CC-BY-NC 4.0 | 个人博士科研非商业使用（待 M2 接入） | 须保留原作者署名且**严禁任何商业分发**；不提交进主仓 Git，由 `.gitignore` 忽略 `.upstream/`；M1 保持不拉取、不启用，留待 M2 通过独立步骤按锁定 commit 拉取并复核 `LICENSE` 与补全署名 |
+| 5 | `Imbad0202/academic-research-skills` | `v3.24.5`（M2 已启用，锁定 `74453f859a4625954e5d2a7dd30c5d716842d060`） | CC-BY-NC 4.0 | 个人博士科研非商业使用；本地 `.upstream/academic-research-skills` 42 文件精准稀疏只读参考 | 完整保留原作者署名、版权、ORCID 与 Zenodo DOI；**严禁任何商业用途或商业再分发**；按原样（as-is）提供且无担保、无背书；绝不提交进主仓 Git（`.gitignore` 忽略 `.upstream/`），绝不复制或打包任何上游原文/模板/脚本进 `plugin/`；排除 `academic-pipeline/` 与全部上游脚本 |
 
 ## 详细合规说明
 
@@ -41,10 +41,16 @@
   - 配备独立 Python 3.12 虚拟环境（`D:\ego-skills\ego-zotero-connector\.venv\Scripts\python.exe`）用于本地 PDF 核验（`scripts/inspect_pdf.py`）。
   - 已于隔离环境离线完成 `unittest` 与 `node --test` 验证，源码不直接复制进插件载体。
 
-### 5. `Imbad0202/academic-research-skills`
+### 5. `Imbad0202/academic-research-skills` (`v3.24.5` · M2 已启用)
 - **来源仓库**：`https://github.com/Imbad0202/academic-research-skills`
-- **许可证**：CC-BY-NC 4.0
-- **使用方式与边界（M2 延期边界）**：
-  - 仅限个人博士科研非商业用途使用，须保留完整署名，严禁商业使用或商业再分发。
-  - **绝不提交进主仓 Git**：统一放在 `.gitignore` 忽略的 `.upstream/` 目录中。
-  - **M1 暂未启用**：M1 阶段不执行网络拉取且不启用该上游技能包；留待 M2 阶段通过独立步骤按锁定 commit 拉取，并复核 `LICENSE` 原文及补全署名信息。
+- **原作者**：Cheng-I Wu (`Imbad0202`)，ORCID：`https://orcid.org/0009-0008-9523-0103`
+- **学术引用 DOI（Zenodo Concept DOI）**：`10.5281/zenodo.20696614`
+- **锁定发布标签与提交**：`v3.24.5`（2026-11-26），Commit SHA：`74453f859a4625954e5d2a7dd30c5d716842d060`
+- **版权声明**：`Copyright (c) 2026 Cheng-I Wu`
+- **许可证与全文核验**：
+  - 许可证：`Creative Commons Attribution-NonCommercial 4.0 International`（`CC-BY-NC 4.0`，`https://creativecommons.org/licenses/by-nc/4.0/`）
+  - 上游 `LICENSE` 原文字节长度 `19584`，原始字节 SHA-256：`b3848009d12a173f549ef98d9ee486e64459e8eb5d9f895bff53782b4aa86d7c`（运行同步与随包核验器时强制核对 Git blob 与工作树原始字节一致）。
+- **使用方式与强隔离边界**：
+  - **非商业限制与免责声明**：仅限个人博士科研**非商业**使用，严禁任何商业用途或商业再分发；上游材料按原样（as-is）提供且**无担保**；本插件仓库与原作者或其雇主之间**无背书**、无官方合作或隶属关系。
+  - **物理隔离与不入库边界**：通过 `scripts/upstream_ars_sync.py` 使用 `git sparse-checkout set --no-cone` 精准检出锁清单冻结的 42 个参考文件至 `.upstream/academic-research-skills`（默认本地缓存，支持 `ARS_UPSTREAM_DIR` 覆盖），物理隔离 `academic-pipeline/`、`hooks/`、`scripts/`、`evals/`、`tests/`、`sr-screener/scripts/` 与 `calibration_mode_protocol.md`。`.upstream/` 已由 `.gitignore` 忽略，**绝不提交进主仓 Git**。
+  - **载荷零混入边界**：本插件 `plugin/` 仅包含独立编写的 MIT 适配薄桥接与随包只读核验器，**绝不**复制、摘编、翻译或打包任何上游 CC-BY-NC 4.0 原文、模板或脚本；M2 全面关闭上游脚本执行、子代理自动派发与 `ARS_CROSS_MODEL` 外部跨模型传输。
