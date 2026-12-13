@@ -7,6 +7,7 @@ import argparse, http.client, importlib.util, json, os, re, sys, time, urllib.pa
 MAX_PDF_BYTES, MAX_BATCH_SIZE, DEFAULT_BATCH_SIZE = 200 * 1024 * 1024, 50, 20
 DEFAULT_POLL_INTERVAL, DEFAULT_TIMEOUT = 5.0, 600.0
 MINERU_API_HOST, MINERU_API_PORT, CHUNK_SIZE = "mineru.net", 443, 65536
+_AUTH_HINT = "MinerU 鉴权失败 (HTTP {}；请核对是否为官网完整 JWT 格式 API Token 且未过期，勿填账号 ID 或短密钥)"
 
 def _load_sibling(module_name: str):
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{module_name}.py")
@@ -88,6 +89,8 @@ class MinerUApiClient:
         finally:
             if resp is not None: resp.close()
             if conn is not None: conn.close()
+        if status in (401, 403):
+            raise MinerUError("API_AUTH_ERROR", _AUTH_HINT.format(status), status)
         try: data = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc: raise MinerUError("API_BAD_RESPONSE", f"Invalid JSON response (HTTP {status})", status) from exc
         if not isinstance(data, dict): raise MinerUError("API_BAD_RESPONSE", f"Unexpected JSON payload type (HTTP {status})", status)
@@ -97,7 +100,7 @@ class MinerUApiClient:
             safe_msg = _scrub_secret(str(data.get("msg") or ""), self.token)[:240]
             low, safe_code = safe_msg.lower(), (str(code) if is_int_code else "n/a")
             if status in (401, 403) or (is_int_code and code in (-10001, -10002, 401, 403)):
-                raise MinerUError("API_AUTH_ERROR", f"MinerU 鉴权失败 (HTTP {status})", status)
+                raise MinerUError("API_AUTH_ERROR", _AUTH_HINT.format(status), status)
             if status == 429 or any(w in low for w in ("quota", "limit", "page")) or "页" in safe_msg or "额度" in safe_msg:
                 raise MinerUError("API_QUOTA_OR_LIMIT", f"MinerU 额度或文档限制受限 (HTTP {status}，单文档上限 200 页 / 200MB): {safe_msg}", status)
             raise MinerUError("API_ERROR", f"MinerU API 错误 (HTTP {status}, code={safe_code}): {safe_msg}", status)
@@ -320,10 +323,15 @@ def main(argv: list[str] | None = None) -> int:
                                is_ocr=args.ocr, recursive=args.recursive, batch_size=args.batch_size,
                                poll_interval=args.poll_interval, timeout=args.timeout, force=args.force)
     except MinerUError as exc:
-        msg = ("未配置有效的 MinerU API Token（禁止使用占位符）。请配置：\n"
-               "1. 推荐（PowerShell）：$env:MINERU_API_TOKEN = '<你的真实Token>'\n"
-               "2. 推荐（配置文件）：传入 --env-file <路径>（含 MINERU_API_TOKEN=<你的真实Token>）\n"
-               "3. 备选：工作目录 .env 文件（切勿提交至 Git）"
+        msg = ("未配置有效的 MinerU API Token（禁止使用占位符，请填写官网完整 JWT 格式 Token）。请配置：\n"
+               "1. 跨目录复用（推荐，掩码交互输入不留命令历史，写入用户环境变量并同步当前会话）：\n"
+               "   $tok = (New-Object System.Net.NetworkCredential('', (Read-Host '请粘贴 MinerU 官网完整 JWT Token' -AsSecureString))).Password\n"
+               "   [Environment]::SetEnvironmentVariable('MINERU_API_TOKEN', $tok, 'User')\n"
+               "   Set-Item Env:MINERU_API_TOKEN ([Environment]::GetEnvironmentVariable('MINERU_API_TOKEN', 'User'))\n"
+               "   Remove-Variable tok\n"
+               "2. 当前 PowerShell 会话临时生效（掩码交互输入）：\n"
+               "   Set-Item Env:MINERU_API_TOKEN (New-Object System.Net.NetworkCredential('', (Read-Host '请粘贴 MinerU 官网完整 JWT Token' -AsSecureString))).Password\n"
+               "3. 配置文件：传入 --env-file <路径>（或在工作目录放 .env，切勿提交至 Git）"
                if exc.error_code in ("TOKEN_MISSING", "TOKEN_INVALID") else f"[{exc.error_code}] {exc.message}")
         print(msg, file=sys.stderr); return 2
     ok = all(r["status"] in ("done", "skipped") for r in results)

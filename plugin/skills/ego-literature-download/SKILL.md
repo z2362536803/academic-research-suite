@@ -50,8 +50,16 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 3. **MinerU 交接硬门禁**：
    - **第一前置条件**：批汇总结果中必须首先满足 `file_status == "success"`。
    - **双字段正向确认（有 DOI 篇目）**：对上述只读 `verify_pdf.py` 输出，必须同时确认 **`doi_match == true` 且 `title_match == true`**，才允许将 `<pdf_path>` 传入 `tools/mineru_cloud.py`。
-   - **单字段命中视作 `unverified`**：若仅单字段命中（例如仅 `title_match == true` 且 `doi_match == false`，或仅 `doi_match == true` 且 `title_match == false`），**必须视作 `unverified` 并立即停止**，经人工视觉核对并获得用户明确确认后，方可上传至 MinerU。
-   - **无 DOI 篇目**：若论文确实无 DOI，必须完成 `title_match == true`、题录信息人工视觉核对（作者、年份、刊物）及用户明确确认后，方可上传至 MinerU。
+   - **单字段命中视作 `unverified` 并执行主动首页辅助核验**：若仅单字段命中（例如仅 `title_match == true` 且 `doi_match == false`，或仅 `doi_match == true` 且 `title_match == false`），**仍必须保持 `unverified` 拦截态，严禁静默放行进 MinerU**；但对于无 DOI 冲突（`identity_status != "conflict"` 且 `valid_pdf == true`）的条目（典型如 IEEE 将 `Digital Object Identifier 10.1109/...` 印在首页左下角脚注导致 `verify_pdf.py` 未将其判为主候选），**不得直接甩给用户自己逐个打开 PDF**，Agent 必须主动完成以下核验再请用户确认：
+     1. 检查 `verify_pdf.py` 返回的 `doi_evidence` 中前 2 页非参考文献区（`page <= 2` 且 `in_references == false`）是否已出现与期望 DOI 完全一致的 DOI，并可只读调用本机 `D:\ego-skills\ego-zotero-connector\.venv\Scripts\python.exe -X utf8 D:\ego-skills\ego-zotero-connector\scripts\inspect_pdf.py` 做前 3 页二次文本比对；
+     2. 主动读取该 PDF 第 1 页做视觉/原文核对（核实标题、第一作者、年份、刊物与页脚/边栏 DOI）；
+     3. 按核验结果严格分区汇总成「单字段命中主动核验确认卡」（列明本地路径、页数、首页实见 DOI 与未判主候选原因）：
+        - **「建议放行」区准入条件**：仅当 `valid_pdf == true`、`identity_status != "conflict"`、`doi_evidence`（`page <= 2` 且 `in_references == false`）或只读 `inspect_pdf.py` 前 3 页文本命中期望 DOI、且首页视觉核对确认标题/第一作者/年份/刊物/DOI 完全归属该文时，才可列入确认卡的「建议放行」区，交由用户在同一确认回合内一句拍板批量放行或排除。若出现 `doi_match == true` 但 `title_match == false`，同样必须经首页视觉确认标题完全一致后方可列入「建议放行」，否则触发证据不足强制止损。
+        - **证据不足强制止损**：凡满足以下任一情形，严禁列入「建议放行」或纳入一句批量放行，必须维持 `unverified` 拦截态，仅可单列在「证据不足·不予放行」区并建议重下/换源/补全标题重跑 `verify_pdf.py`：
+          1. `doi_evidence`（`page <= 2` 且 `in_references == false`）与只读 `inspect_pdf.py` 前 3 页文本均未出现与期望 DOI 完全一致的 DOI；
+          2. 首页视觉核对时标题、第一作者、年份、刊物任一项不符，或首页扫描模糊无法辨读；
+          3. 出现多个互相矛盾的 DOI 候选（`identity_status == "conflict"` 或 `valid_pdf != true` 原本即直接排除）。
+   - **无 DOI 篇目**：若论文确实无 DOI，必须完成 `title_match == true`、Agent 主动首页题录视觉核对（作者、年份、刊物）及用户明确确认后，方可上传至 MinerU。
    - 处于 `unverified` 或 `missing` 的结果**必须如实保留状态**，**严禁**静默当作已获取或传入 MinerU / 写作环节。
 
 详细输入 JSON 架构、状态枚举表与已知出版社排坑说明见 [rate-limit-and-bridge.md](references/rate-limit-and-bridge.md)。

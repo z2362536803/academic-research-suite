@@ -29,7 +29,7 @@ class _HardeningServer:
 
     def __init__(self) -> None:
         self.lock, self.post_count, self.poll_count = threading.Lock(), 0, 0
-        self.custom_post_resp: tuple[int, dict[str, object]] | None = None
+        self.custom_post_resp: tuple[int, dict[str, object] | bytes] | None = None
         self.custom_file_urls: list[str] | None = None
         self.poll_fn = None
         self.zip_payloads: dict[str, bytes] = {}
@@ -47,7 +47,7 @@ class _HardeningServer:
                     st = 200
                     urls = custom_urls or [f"http://127.0.0.1:{parent.port}/oss/{bnum}/{i}" for i in range(len(body["files"]))]
                     payload = {"code": 0, "data": {"batch_id": f"b{bnum}", "file_urls": urls}}
-                raw = json.dumps(payload).encode("utf-8")
+                raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
                 self.send_response(st); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
 
             def do_PUT(self) -> None:
@@ -291,6 +291,23 @@ class TestMineruHardening(unittest.TestCase):
                                 os.path.join(self.root, f"missing_{stem}.pdf"), "-o", out_txt], env=env, capture_output=True, check=False)
         self.assertEqual(p_err.returncode, 2)
         self.assertIn("INPUT_NOT_FOUND", p_err.stderr.decode("gbk", errors="strict"))
+
+    def test_v031_api_auth_error_jwt_guidance_and_scrubbing(self) -> None:
+        cases: list[tuple[str, tuple[int, dict[str, object] | bytes]]] = [
+            ("json_401", (401, {"code": 401, "msg": f"bad token {self.token}"})),
+            ("html_401", (401, b"<html>Unauthorized</html>")),
+            ("empty_403", (403, b"")),
+        ]
+        for label, resp in cases:
+            pdf = self._make_pdf(f"auth_{label}/doc.pdf")
+            out = os.path.join(self.root, f"out_auth_{label}")
+            self.srv.custom_post_resp = resp
+            res = cloud.run_pipeline(
+                pdf, out, token=self.token, api_client=self.srv.client(self.token), allow_insecure_loopback=True
+            )
+            self.assertEqual(res[0]["error_code"], "API_AUTH_ERROR")
+            self.assertIn("JWT", str(res[0]["message"]))
+            self.assertNotIn(self.token, str(res[0]["message"]))
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,8 +1,8 @@
 {
   "name": "academic-research-suite",
   "displayName": "Academic Research Suite",
-  "version": "0.3.0",
-  "description": "面向学术科研场景的轻量插件套件（M2 阶段）：保持 0 常驻 MCP 服务，提供 9 个科研技能（统一单能力路由、M1 检索/下载/Zotero 闭环及 4 个受控 M2 学术研究/初筛/写作/审稿薄桥接）与 5 个纯标准库工具模块（MinerU 云端解析与上游全闭包离线核验）；M3 全自动四阶段编排与双层引文核验暂未启用。",
+  "version": "0.3.1",
+  "description": "面向学术科研场景的轻量插件套件（M2 阶段）：保持 0 常驻 MCP 服务，提供 9 个科研技能（统一单能力路由、M1 检索/下载/Zotero 闭环及 4 个受控 M2 学术研究/初筛/写作/审稿薄桥接，含多篇分片卡片精读、直白报告体例与 IEEE 脚注主动核验规程）与 5 个纯标准库工具模块（MinerU 云端解析与上游全闭包离线核验）；M3 全自动四阶段编排与双层引文核验暂未启用。",
   "suggestedPrompts": [
     "使用 paper-search-cli 检索目标主题文献并整理候选 DOI 与标题清单，或通过 ego-literature-download 获取已选定论文的 PDF",
     "在人工确认已验真 PDF 后，调用 tools/mineru_cloud.py 上传解析为 Markdown，或使用 zotero-cli 查询本地 Zotero 10 文献库",

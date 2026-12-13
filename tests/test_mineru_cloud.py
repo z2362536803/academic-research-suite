@@ -290,6 +290,8 @@ class TestMineruCloud(unittest.TestCase):
             with contextlib.redirect_stderr(err_buf), mock.patch.object(os, "getcwd", return_value=self.root):
                 self.assertEqual(cloud.main([pdf, "-o", out]), 2)
             self.assertIn("MINERU_API_TOKEN", err_buf.getvalue())
+            self.assertIn("SetEnvironmentVariable", err_buf.getvalue())
+            self.assertIn("JWT", err_buf.getvalue())
 
             with open(env_file, "w", encoding="utf-8") as fh:
                 fh.write("MINERU_API_" + "TOKEN=your_mineru_api_token_here\n")

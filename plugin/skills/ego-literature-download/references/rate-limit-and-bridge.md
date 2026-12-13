@@ -47,7 +47,11 @@
 > & 'D:\ego-skills\.venv\Scripts\python.exe' -I -B 'D:\ego-skills\ego-literature-download\scripts\verify_pdf.py' '<pdf_path>' --doi '<doi>' --title '<full_title>'
 > ```
 > - **有 DOI 论文**：必须同时确认 `doi_match == true` **且** `title_match == true` 后才允许上传 MinerU。
-> - **单字段命中**：若仅 `title_match == true` 且 `doi_match == false`（或反之），**必须视作 `unverified` 并立即停止**，经人工视觉核对与用户明确确认后才可上传 MinerU。
+> - **单字段命中与主动辅助核验**：若仅 `title_match == true` 且 `doi_match == false`（或反之），**必须保持 `unverified` 拦截态、严禁静默放行**。仅当 `valid_pdf == true`、`identity_status != "conflict"`、`doi_evidence`（`page <= 2` 且 `in_references == false`）或只读 `inspect_pdf.py` 前 3 页文本命中期望 DOI、且首页视觉核对确认标题/第一作者/年份/刊物/DOI 完全归属该文时，才可列入确认卡的「建议放行」区，由用户回复一句批量放行或排除（避免要求用户手动逐个打开 PDF）。若出现 `doi_match == true` 但 `title_match == false`，同样必须经首页视觉确认标题完全一致后方可列入「建议放行」，否则触发证据不足强制止损。
+> - **证据不足强制止损**：凡满足以下任一情形，严禁列入「建议放行」或纳入一句批量放行，必须维持 `unverified` 拦截态，仅可单列在「证据不足·不予放行」区并建议重下/换源/补全标题重跑 `verify_pdf.py`：
+>   1. `doi_evidence`（`page <= 2` 且 `in_references == false`）与只读 `inspect_pdf.py` 前 3 页文本均未出现与期望 DOI 完全一致的 DOI；
+>   2. 首页视觉核对时标题、第一作者、年份、刊物任一项不符，或首页扫描模糊无法辨读；
+>   3. 出现多个互相矛盾的 DOI 候选（`identity_status == "conflict"` 或 `valid_pdf != true` 原本即直接排除）。
 > - **无 DOI 论文**：必须完成标题核对 + 题录信息（作者、期刊/会议、年份）视觉核对 + 用户明确确认后才可上传 MinerU。
 
 ### 常见 `standard_status` 取值
@@ -70,7 +74,7 @@
 
 1. **IEEE `stamp.jsp` 套娃页**：IEEE 的 `stamp/stamp.jsp?arnumber=...` 只是外层包裹页，真正进入内置 PDF 阅读器的入口为 `stampPDF/getPDF.jsp?tp=&arnumber=...&ref=`（`lit-fetch.mjs` 已自动规范化改写）。
 2. **阅读器内置「下载」按钮路线**：IEEE 与 Elsevier（`/pdfft?...&pid=...pdf`）等在导航到 PDF 入口后默认进入浏览器内置 PDF 阅读器，不会自动触发原生下载，须点击阅读器工具栏的 `下载` / `Download` 按钮并等待保存事件。
-3. **DOI 页眉导致漏判**：IEEE 等排版常把 DOI 放在页眉横幅而非正文首部，`verify_pdf.py` 必须同时传入 `--doi` 与 `--title`。
+3. **IEEE 首页脚注 / 页眉 DOI 导致单字段拦截**：IEEE 期刊（如 *IEEE TGRS*、*IEEE TAP*、*IEEE Sensors*、*IEEE Access*）常将 `Digital Object Identifier 10.1109/...` 印在首页左下角脚注或页眉边栏，导致 `verify_pdf.py` 虽在 `doi_evidence`（`page == 1`、`in_references == false`）中提取到了匹配 DOI，仍将其 `primary_candidate` 判为 `false` 而返回 `doi_match: false`。此时须保持 `D:\ego-skills` 只读，由 Agent 主动核对 `doi_evidence`、可辅以只读 `inspect_pdf.py` 前 3 页文本比对并直接视觉核验 PDF 第 1 页；仅在标题/第一作者/年份/刊物/DOI 全部确认为同一篇论文后方可列入确认卡「建议放行」区请用户批量放行，否则一律触发**证据不足强制止损**，仅单列于「证据不足·不予放行」区。
 4. **安全与隐私脱敏**：输出日志与结果清单中**严禁**记录签名 PDF URL 的敏感查询参数、Cookie、SSO Ticket 或浏览器会话凭据，仅保留公开干净的入口 URL 用于追溯。
 
 ---

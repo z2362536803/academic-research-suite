@@ -5,7 +5,7 @@ description: "M1+M2 学术科研工作流统一单能力路由入口：按需路
 
 # 科研工作流（M1+M2 统一单能力路由入口）
 
-本技能是 Academic Research Suite（`v0.3.0` · M2）的统一调度与合规入口。插件保持 **0 常驻 MCP**，仅根据当前单步科研需求按需路由至对应技能或纯标准库工具，绝不自动串联多阶段流程，严禁越权调用未启用阶段的能力。
+本技能是 Academic Research Suite（`v0.3.1` · M2）的统一调度与合规入口。插件保持 **0 常驻 MCP**，仅根据当前单步科研需求按需路由至对应技能或纯标准库工具，绝不自动串联多阶段流程，严禁越权调用未启用阶段的能力。
 
 ## 能力路由表（M1 + M2 单能力分发）
 
@@ -35,16 +35,21 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 - **放行与拦截判定**：
   - **有 DOI 论文**：必须确认 **同时满足 `doi_match == true` 且 `title_match == true`**，才允许将 PDF 交给 `tools/mineru_cloud.py`。
-  - **单字段命中一律视作 `unverified`**：若仅 `title_match == true` 且 `doi_match == false`（或仅 `doi_match == true` 且 `title_match == false`），**必须视作 `unverified` 并立即停止**，经人工视觉核对并获得用户明确确认后方可上传 MinerU。
-  - **无 DOI 论文**：若论文不存在 DOI，必须完成 `title_match == true`、题录信息人工视觉核对（作者、年份、刊物）以及用户明确确认后方可上传 MinerU。
+  - **单字段命中一律视作 `unverified` 并主动辅助核验**：若仅 `title_match == true` 且 `doi_match == false`（或反之），**必须保持 `unverified` 拦截态，严禁静默放行进 MinerU**；仅当 `valid_pdf == true`、`identity_status != "conflict"`、`doi_evidence`（`page <= 2` 且 `in_references == false`）或只读 `inspect_pdf.py` 前 3 页文本命中期望 DOI（如 IEEE 首页左下角 `Digital Object Identifier` 脚注）、且首页视觉核对确认标题/第一作者/年份/刊物/DOI 完全归属该文时，才可列入确认卡的「建议放行」区，请用户在上传确认回合内一句批复放行或排除（不再要求用户手动逐个打开 PDF）。若出现 `doi_match == true` 但 `title_match == false`，同样必须经首页视觉确认标题完全一致后方可列入「建议放行」，否则触发证据不足强制止损。
+    - **证据不足强制止损**：凡满足以下任一情形，严禁列入「建议放行」或纳入一句批量放行，必须维持 `unverified` 拦截态，仅可单列在「证据不足·不予放行」区并建议重下/换源/补全标题重跑 `verify_pdf.py`：
+      1. `doi_evidence`（`page <= 2` 且 `in_references == false`）与只读 `inspect_pdf.py` 前 3 页文本均未出现与期望 DOI 完全一致的 DOI；
+      2. 首页视觉核对时标题、第一作者、年份、刊物任一项不符，或首页扫描模糊无法辨读；
+      3. 出现多个互相矛盾的 DOI 候选（`identity_status == "conflict"` 或 `valid_pdf != true` 原本即直接排除）。
+  - **无 DOI 论文**：若论文不存在 DOI，必须完成 `title_match == true`、Agent 主动首页题录视觉核对（作者、年份、刊物）以及用户明确确认后方可上传 MinerU。
 - 处于 `unverified`（文件存在但未通过上述身份核验）或 `missing`（未落盘）的条目，**严禁**静默降级或当作「已获取」传给 MinerU 或下游阅读。
 
 ### 2. MinerU 云端解析前确认与限制
-- 调用 `<PLUGIN_ROOT>\tools\mineru_cloud.py` 会将本地 PDF 上传至 MinerU 云端（`https://mineru.net:443/api/v4`）。**每次发起上传解析前必须先获得用户单独明确确认**（不得与下载确认合并），并确认已配置 `MINERU_API_TOKEN`（推荐 `$env:MINERU_API_TOKEN` 或 `--env-file`，未配置时兜底读取工作目录 `.env`）。
+- 调用 `<PLUGIN_ROOT>\tools\mineru_cloud.py` 会将本地 PDF 上传至 MinerU 云端（`https://mineru.net:443/api/v4`）。**每次发起上传解析前必须先获得用户单独明确确认**（不得与下载确认合并），并确认已配置 `MINERU_API_TOKEN`（推荐配置为 Windows 用户环境变量一次配置跨目录复用，或使用 `$env:MINERU_API_TOKEN` / `--env-file`，未配置时兜底读取工作目录 `.env`；须填写官网完整 JWT 格式 API Token）。
 - 单文件受 MinerU 云端 **200 页 / 200 MB** 上限约束；支持 `--ocr`、`--force` 与 `--json` 结构化输出：
 
 ```powershell
-$env:MINERU_API_TOKEN = 'your_mineru_api_token_here'
+# 未配置时先按 README「MinerU 云端解析配置」使用 Read-Host -AsSecureString 一次性写入用户环境变量；当前会话已有值时自动跳过
+if (-not $env:MINERU_API_TOKEN) { Set-Item Env:MINERU_API_TOKEN ([Environment]::GetEnvironmentVariable('MINERU_API_TOKEN', 'User')) }
 & 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\mineru_cloud.py" 'D:\ego-skills\downloads\sample.pdf' -o 'D:\ars-outputs\mineru' --ocr --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
@@ -72,9 +77,12 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 - 须遵守的 M1 硬门禁：<对应门禁条款：双字段验真 / MinerU 上传单独确认 / Zotero 本地读写隔离 / AGPL 隔离>
 - 下一步：请确认是否执行上述 M1 步骤；完成后再由您指示继续当前 M2 任务。
 ```
-3. **M2 禁用红线与非商业约束**：
+3. **多篇精读控上下文与调研收尾入库建议**：
+   - 精读 `>= 5` 篇已解析 `full.md` 时，须遵守 `ars-deep-research` 的分片抽卡片规程（先写本次纳入清单并落盘 1–2 KB 结构化卡片，再按清单精确读卡写直白综述、严禁通配符混读旧卡，过程与合规台账放附录），在用户主动启用 `/swarm` 或明确同意分片时可大幅降低上下文成本；
+   - 文献精读与综述产出完成后，可主动提醒用户是否将核心论文经 `ego-zotero-connector` 写入本地 Zotero 10 指定已有分类（仍须经用户确认分类与篇目范围后再执行单步 M1 动作）。
+4. **M2 禁用红线与非商业约束**：
    - 显式排除 `academic-pipeline`；全面禁止执行上游 Python/JS/shell 脚本、禁止上游子代理自动派发、禁止 `ARS_CROSS_MODEL` 外部跨模型传输及 `calibration` 模式；
-   - 如实告知用户当前输入的材料仅由当前 AGY 模型处理，不会向外部跨模型服务静默传输；
+   - 如实告知用户当前输入的材料**仅在当前 AGY 环境内处理：默认由当前会话模型处理；若用户主动启用 `/swarm` 或明确同意，分片精读卡片由同一 AGY 环境内用户选定的工作模型处理，并在文末附录如实注明实际参与的模型；绝不向任何外部跨模型服务（含 `ARS_CROSS_MODEL`）静默传输**；
    - 本地稀疏检出的上游参考资料（`Imbad0202/academic-research-skills` `v3.24.5`）遵循 `CC-BY-NC 4.0`，仅限个人博士科研非商业使用，按原样（as-is）提供且无担保、无背书。
 
 ## 暂未启用边界（严禁越界承诺）

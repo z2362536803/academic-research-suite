@@ -36,7 +36,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 ## 3. 数据处理归属与禁用红线
 
-- **数据处理归属**：须如实告知用户，本次输入的文本材料**仅由当前 AGY 模型处理**，不会向任何外部跨模型服务静默传输。
+- **数据处理归属**：须如实告知用户，本次输入的文本材料**仅在当前 AGY 环境内处理：默认由当前会话模型处理；若用户主动启用 `/swarm` 或明确同意，分片精读卡片由同一 AGY 环境内用户选定的工作模型处理，并在文末附录如实注明实际参与的模型；绝不向任何外部跨模型服务（含 `ARS_CROSS_MODEL`）静默传输**。
 - **全局禁用项（M2 硬约束）**：
   - 严禁使用 `ARS_CROSS_MODEL` 或任何外部跨模型接口传输数据；
   - 严禁启用 `academic-pipeline`（M2 显式排除，留待 M3）；
@@ -64,11 +64,22 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 2. **强制加载完整 M1 四条硬门禁**：进入任何 M1 动作前，必须先加载并严格执行 `research-workflow` 中的完整 M1 四条硬门禁——包括：PDF 下载后必须保持 `D:\ego-skills` 严格只读并独立运行 `verify_pdf.py` 复核同时满足 `doi_match == true` 且 `title_match == true` 双字段（单字段命中一律视作 `unverified` 并停下等待人工核验，无 DOI 论文须完成 `title_match == true`、题录人工视觉核对及用户明确确认）；每次调用 `tools/mineru_cloud.py` 上传 MinerU 云端前必须单独再次获得用户明确确认；Zotero 严格本地读写分离（`zotero-cli` 仅在 `$env:ZOTERO_LOCAL = 'true'` 且清除云端环境变量下执行只读查询，写入一律经由 `ego-zotero-connector` 对接本机 Zotero 10 Desktop，严禁回退云端 API）；严格遵守 AGPL-3.0-or-later 隔离（严禁调用 `zotero-cli plugin` 或打包/转交 AGPL 产物）。
 3. **单步收口后回交用户**：该 M1 单步操作完成后，必须停下并等待用户明确指示，再继续当前 M2 任务，严禁自动串联回流或越步执行。
 
-## 5. M3 暂未启用边界声明
+## 5. 多篇全文精读控上下文与直白输出约定
+
+为避免单会话硬读多篇全文导致上下文爆炸，以及正文堆砌流程官话影响科研摸底效率，执行 `lit-review`、`quick`、`full` 时须遵守以下实操约定（细则见 [reading-and-report-guide.md](references/reading-and-report-guide.md)）：
+
+1. **分片精读卡片化（`>= 5` 篇 `full.md` 或超 20 万字符触发；该分片卡片规程由用户主动开启并由主会话逐卡验收，不属于 §6 暂未启用的无人值守自动精读批处理）**：
+   - **严禁**在单个主会话中逐篇全量读入全部 `full.md`；每轮精读开始前须先写入**本次纳入清单**（如 `cards/_manifest.md`，或每轮使用独立子目录 `cards/<run-id>/`），记录本次已纳入论文编号与精确卡片路径，并为每篇提炼 **1–2 KB 结构化精读卡片**落盘至工作区 `cards/`（含题录、干了什么、方法、定量效果、局限与出处锚点）；汇总成文阶段**仅按本次纳入清单精确读取卡片路径**并核对 1:1 匹配，**严禁按 `cards/*.md` 通配符混读旧卡**（仅必要时按需抽查单篇局部）。
+   - 若用户主动启用 `/swarm` 或明确同意派发同一 AGY 环境内的工作代理（严禁自动派发，仅在用户主动启用或明确同意后派发），按每组 **5–7 篇**分片交给用户选定的轻量工作模型并行写卡片，经主会话逐卡验收后立即回收工人，并在文末附录如实注明实际参与的模型；全部处理严格留在当前 AGY 环境内，绝不触发上游多代理提示词、自动派发外部子代理或 `ARS_CROSS_MODEL` 跨模型传输。
+2. **默认直白可读，过程与合规台账后置附录**：
+   - 除非用户明确要求期刊投稿体例或完整评审框架，正文默认先用 3–5 句话概括现状，再按**谁干了什么、用了什么方法、取得什么定量效果、哪里不好使**直白展开，末尾给落地切入点、避坑提醒与未获全文留档（严禁将 `unverified`/`missing` 混入正文实证）。
+   - 数据处理归属（含实际参与的模型）、CC-BY-NC 4.0 上游署名、检索与筛选漏斗统计统一置于**文末附录**（或独立过程台账）；落盘前自检分类篇数加总一致，严禁正文残留算术自纠草稿句。
+
+## 6. M3 暂未启用边界声明
 
 M2 阶段**不支持**四阶段无人值守自动编排、自动化结构化精读批处理与双层引文核验闸门，**不启用 `academic-pipeline`**。所有跨阶段衔接均须由用户逐步确认。
 
-## 6. 参考文档与非商业署名指引
+## 7. 参考文档与非商业署名指引
 
-- 完整模式对照表、上游只读文件清单与合规署名详见 [modes-and-attribution.md](references/modes-and-attribution.md)。
+- 完整模式对照表、上游只读文件清单与合规署名详见 [modes-and-attribution.md](references/modes-and-attribution.md)；多篇全文分片抽卡片与直白报告体例详见 [reading-and-report-guide.md](references/reading-and-report-guide.md)。
 - 本技能涉及的只读参考材料源自 `https://github.com/Imbad0202/academic-research-skills`（`v3.24.5`，提交 `74453f859a4625954e5d2a7dd30c5d716842d060`，`Copyright (c) 2026 Cheng-I Wu`），遵循 `CC-BY-NC 4.0`（`https://creativecommons.org/licenses/by-nc/4.0/`），仅限个人科研非商业使用；上游材料按原样（as-is）提供且无担保，亦无背书。本文件为独立编写的 MIT 适配桥接说明，未复制上游原文。

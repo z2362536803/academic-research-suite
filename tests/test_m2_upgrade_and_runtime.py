@@ -158,7 +158,8 @@ class TestM2UpgradeAndRuntime(unittest.TestCase):
             self.assertEqual(up.returncode, 0, up.stderr)
             self.assertEqual(run_py(CHECK_GATES, "--plugin-dir", str(tgt)).returncode, 0)
             pmeta = json.loads((tgt / "plugin.json").read_text(encoding="utf-8"))
-            self.assertEqual(pmeta["version"], "0.3.0")
+            self.assertEqual(pmeta["version"], "0.3.1")
+            self.assertTrue((tgt / "skills" / "ars-deep-research" / "references" / "reading-and-report-guide.md").is_file())
             for slug in EXPECTED_SKILL_COUNTS:
                 self.assertTrue((tgt / "skills" / slug / "SKILL.md").is_file())
             self.assertTrue((tgt / "tools" / "mineru_cloud.py").is_file())
@@ -289,20 +290,26 @@ class TestM2UpgradeAndRuntime(unittest.TestCase):
                 self.assertEqual(len(payload["readable_files"]), expected_count)
                 self.assertTrue(all(os.path.isabs(p) and os.path.isfile(p) for p in payload["readable_files"]))
 
-    def test_m1_gate_boundaries_and_router_in_v030_plugin(self) -> None:
+    def test_m1_gate_boundaries_and_router_in_v031_plugin(self) -> None:
         pmeta = json.loads((REPO_PLUGIN / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(pmeta["version"], "0.3.0")
+        self.assertEqual(pmeta["version"], "0.3.1")
         self.assertEqual(len(pmeta["suggestedPrompts"]), 3)
         for prompt in pmeta["suggestedPrompts"]:
             self.assertFalse("ego-literature-download" in prompt and "MinerU" in prompt)
 
         router = (REPO_PLUGIN / "skills" / "research-workflow" / "SKILL.md").read_text(encoding="utf-8")
         for required in (
-            "doi_match == true", "title_match == true", "MINERU_API_TOKEN", "ZOTERO_LOCAL", "zotero-cli plugin",
-            "<PLUGIN_ROOT>\\tools\\mineru_cloud.py", "upstream_ars_verify.py", "[M1 交接请求 — 已暂停，等待您确认]",
-            "academic-pipeline", "ARS_CROSS_MODEL", "M3 暂未启用", *EXPECTED_SKILL_COUNTS.keys(),
+            "doi_match == true", "title_match == true", "doi_evidence", "MINERU_API_TOKEN", "Windows 用户环境变量",
+            "ZOTERO_LOCAL", "zotero-cli plugin", "<PLUGIN_ROOT>\\tools\\mineru_cloud.py", "upstream_ars_verify.py",
+            "[M1 交接请求 — 已暂停，等待您确认]", "academic-pipeline", "ARS_CROSS_MODEL", "M3 暂未启用",
+            "分片抽卡片", "ego-zotero-connector", *EXPECTED_SKILL_COUNTS.keys(),
         ):
             self.assertIn(required, router, f"Missing router boundary clause: {required}")
+        guide = (REPO_PLUGIN / "skills" / "ars-deep-research" / "references" / "reading-and-report-guide.md").read_text(encoding="utf-8")
+        self.assertEqual([k for k in ("cards/", "谁干了什么", "文末附录", "本次纳入清单") if k not in guide], [])
+        for rel in ("research-workflow/SKILL.md", "ego-literature-download/SKILL.md"):
+            sec, s2, _ = (REPO_PLUGIN / "skills" / rel).read_text(encoding="utf-8").split("单字段命中", 1)[1].partition("**无 DOI")
+            self.assertEqual([k for k in ("doi_evidence", "in_references == false", "建议放行", "证据不足强制止损", "严禁列入「建议放行」或纳入一句批量放行", "均未出现与期望 DOI 完全一致的 DOI", "证据不足·不予放行", "互相矛盾的 DOI 候选", "首页扫描模糊") if k not in sec] if s2 else ["**无 DOI"], [], rel)
 
     def test_check_gates_line_budget_and_gbk_safe_output(self) -> None:
         self.assertLessEqual(len(CHECK_GATES.read_text(encoding="utf-8").splitlines()), 337)

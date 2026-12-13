@@ -1,4 +1,4 @@
-# Academic Research Suite (`v0.3.0` · M2)
+# Academic Research Suite (`v0.3.1` · M2)
 
 ## 插件定位与 M2 能力边界
 
@@ -12,7 +12,7 @@ Academic Research Suite 是面向日常学术科研场景的轻量插件套件�
   3. `ego-literature-download`：绑定 D 盘 `ego lite` 机构权限 PDF 下载桥与校园网防封闸门。
   4. `ego-zotero-connector`：绑定本地 `ego lite` Zotero Connector 编程式入库与 PDF 核验（仅写入本机 Zotero 10 Desktop）。
   5. `zotero-cli`：绑定本地 `zotero-cli.exe` 只读检索、读文与路径查询（严格本地模式与 AGPL 隔离）。
-  6. `ars-deep-research`：M2 受控薄桥接，聚焦文献探讨、研究框架梳理与人工复核清单（白名单 7 种模式）。
+  6. `ars-deep-research`：M2 受控薄桥接，聚焦文献探讨、研究框架梳理与人工复核清单（白名单 7 种模式；内置多篇 `full.md` 分片卡片精读与直白报告/附录分离规范）。
   7. `ars-sr-screener`：M2 受控薄桥接，聚焦系统综述纳排协议制定（`protocol`）与小样本单评者初筛（`quick`）。
   8. `ars-academic-paper`：M2 受控薄桥接，聚焦论文大纲、撰写、修改、审稿回复审计与纯文本格式转换指南（白名单 11 种模式）。
   9. `ars-paper-reviewer`：M2 受控薄桥接，聚焦多视角审稿、方法学评估、复审与引导式审稿（白名单 5 种模式）。
@@ -57,8 +57,8 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 `tools/mineru_cloud.py` 需使用 MinerU 官方 API Token（向 `https://mineru.net:443/api/v4` 上传 PDF 解析，**执行前必须先获得用户明确确认**）。
 
-- **Token 解析优先级**：
-  1. 环境变量 `$env:MINERU_API_TOKEN`（推荐）
+- **Token 解析优先级**（须填写 MinerU 官网完整 JWT 格式 API Token，勿填账号 ID 或短密钥）：
+  1. 环境变量 `$env:MINERU_API_TOKEN`（推荐配置为 Windows 用户环境变量，一次配置跨任意调研目录复用）
   2. 显式参数 `--env-file <路径>`
   3. 当前工作目录下的 `.env` 文件（兜底）
 - **使用限制与常用参数**：
@@ -67,8 +67,11 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 - **PowerShell 5.1 配置与运行示例（安装后请使用已安装插件根目录下的 `tools\mineru_cloud.py`）**：
 
 ```powershell
-# 推荐：当前会话临时注入 Token（勿将真实 Token 写入仓库文件）
-$env:MINERU_API_TOKEN = 'your_mineru_api_token_here'
+# 推荐（一劳永逸，掩码输入不留命令历史）：写入 Windows 用户环境变量并立即同步到当前会话（勿再执行占位符赋值）
+$tok = (New-Object System.Net.NetworkCredential('', (Read-Host '请粘贴 MinerU 官网完整 JWT Token' -AsSecureString))).Password
+[Environment]::SetEnvironmentVariable('MINERU_API_TOKEN', $tok, 'User')
+Set-Item Env:MINERU_API_TOKEN ([Environment]::GetEnvironmentVariable('MINERU_API_TOKEN', 'User'))
+Remove-Variable tok
 
 & 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\mineru_cloud.py' 'D:\ego-skills\downloads\sample.pdf' -o 'D:\ars-outputs\mineru' --ocr --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -126,7 +129,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 ```text
 plugin/
-|-- plugin.json                                           # 插件清单 (v0.3.0)
+|-- plugin.json                                           # 插件清单 (v0.3.1)
 |-- README.md                                             # M2 使用、配置与合规说明
 |-- tools/
 |   |-- mineru_cloud.py                                   # MinerU 云端解析 CLI
@@ -146,7 +149,8 @@ plugin/
     |-- zotero-cli/SKILL.md                               # Zotero 本地只读检索与读文
     |-- ars-deep-research/
     |   |-- SKILL.md                                      # M2 受控深度文献研究桥接
-    |   `-- references/modes-and-attribution.md           # 模式白名单、红线与署名说明
+    |   |-- references/modes-and-attribution.md           # 模式白名单、红线与署名说明
+    |   `-- references/reading-and-report-guide.md        # 多篇分片卡片精读与直白报告规范
     |-- ars-sr-screener/
     |   |-- SKILL.md                                      # M2 受控系统综述协议与初筛桥接
     |   `-- references/modes-and-attribution.md           # 模式白名单、红线与署名说明
