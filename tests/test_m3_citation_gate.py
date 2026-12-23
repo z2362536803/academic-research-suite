@@ -187,6 +187,7 @@ class TestCitationExtractAndGate(unittest.TestCase):
 
     def test_zotero_envelope_arg_injection_bat_reject_and_scalar(self) -> None:
         fake_cli = self._write("fake_zotero.exe", "")
+        if os.name != "nt": os.chmod(fake_cli, 0o755)
         bat_cli = self._write("evil_zotero.bat", "@echo off\n")
         draft = self._write("paper.bib", '@article{inj, author={Doe, Jane}, title={--delete-all Real Local Zotero Paper}, year={2022}}\n')
         seen_envs, seen_cmds = [], []

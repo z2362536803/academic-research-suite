@@ -44,22 +44,23 @@ Academic Research Suite 是面向日常学术科研场景与 Orca 持久化科�
 
 ### 1. M2 上游参考资料首次同步与运行时校验
 
-M2 四个 `ars-*` 桥接技能本身为独立 MIT 适配说明，不打包任何上游 CC-BY-NC 4.0 原文。首次使用前需在主仓根目录执行原子稀疏同步，将锁定版本 `v3.24.5` 的 42 个参考文件落盘至默认本地隔离目录 `D:\multiple-academic\.upstream\academic-research-skills`（已由 `.gitignore` 忽略，绝不提交主仓 Git）：
+M2 四个 `ars-*` 桥接技能本身为独立 MIT 适配说明，不打包任何上游 CC-BY-NC 4.0 原文。首次使用前需在克隆的主仓根目录执行原子稀疏同步，将锁定版本 `v3.24.5` 的 42 个参考文件落盘至默认本地隔离目录 `$env:USERPROFILE\.ars-upstream\academic-research-skills`（macOS/Linux 为 `~/.ars-upstream/academic-research-skills`；也可在主仓内落盘至 `.upstream/academic-research-skills` 并经 `.gitignore` 忽略，绝不提交主仓 Git）：
 
 ```powershell
-# 1. 在主仓根目录拉取锁定版本 v3.24.5（42 文件精准稀疏检出并自动全闭包核验）
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B scripts/upstream_ars_sync.py --apply --json
+# 1. 推荐通过一键安装脚本拉取锁定版本 v3.24.5（42 文件精准稀疏检出并自动全闭包核验；若 PATH 中 python 非 3.12，可改用 py -3.12）
+python -I -B scripts/upstream_ars_sync.py --target "$env:USERPROFILE\.ars-upstream\academic-research-skills" --apply --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # 2. 若需将本地上游缓存移至其他本地绝对路径，可通过环境变量覆盖（严禁相对路径或 UNC 路径）
-$env:ARS_UPSTREAM_DIR = 'D:\multiple-academic\.upstream\academic-research-skills'
+$env:ARS_UPSTREAM_DIR = "$env:USERPROFILE\.ars-upstream\academic-research-skills"
 
 # 3. 任意工作目录下运行已安装插件随包核验器（示例：校验 ars-deep-research 可读参考清单）
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\upstream_ars_verify.py' --skill ars-deep-research --json
+python -I -B "$env:USERPROFILE\.gemini\config\plugins\academic-research-suite\tools\upstream_ars_verify.py" --skill ars-deep-research --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
-- 路径解析顺序固定为：`--upstream-dir` > `$env:ARS_UPSTREAM_DIR` > 默认绝对路径 `D:\multiple-academic\.upstream\academic-research-skills`（绝不相对当前工作目录猜测 `.upstream/`）。
+- 路径解析顺序固定为：`--upstream-dir` > `$env:ARS_UPSTREAM_DIR` > 默认用户隔离路径 `~/.ars-upstream/academic-research-skills`（源码仓内直跑时可回退至当前仓 `.upstream/academic-research-skills`，绝不相对当前工作目录猜测 `.upstream/`）。
+- **macOS / Linux 等价命令**：将下文示例中的 `python -I -B` 替换为 `python3.12 -I -B`，将 `$env:USERPROFILE\.gemini\config\plugins\academic-research-suite` 替换为 `~/.gemini/config/plugins/academic-research-suite`，环境变量使用 `export ARS_UPSTREAM_DIR="..."`。
 - 核验器退出码：`0` (`OK`)、`2` (`NOT_CONFIGURED` / `NOT_SYNCED` / `INVALID_SKILL`)、`3` (`UNSAFE_PATH`)、`4` (`INTEGRITY_FAILED`)。非零退出时必须立即停止并按输出中的 `remediation` 提示修复。
 
 ### 2. MinerU 云端解析配置（`MINERU_API_TOKEN`）
@@ -83,7 +84,7 @@ if (-not $tok) { throw '剪贴板为空，请先复制官网完整 JWT Token' }
 Set-Item Env:MINERU_API_TOKEN ([Environment]::GetEnvironmentVariable('MINERU_API_TOKEN', 'User'))
 Set-Clipboard ''
 
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\mineru_cloud.py' 'D:\ego-skills\downloads\sample.pdf' -o 'D:\ars-outputs\mineru' --ocr --json
+python -I -B "$env:USERPROFILE\.gemini\config\plugins\academic-research-suite\tools\mineru_cloud.py" '<pdf_path>' -o '<output_dir>' --ocr --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
@@ -101,39 +102,39 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 - 下载闭源文献或向 Zotero 入库前，须先确认本机 `ego lite`（`ego-browser`）已完成对应学校门户 / WebVPN 或出版社登录态认证。
 - 使用 `ego-zotero-connector` 前，须确认 `ego lite` 已安装并启用 **Zotero Connector** 浏览器扩展，且已连接至本地 Zotero 10 Desktop。
-- 插件开发或自动化测试阶段，**严禁修改 `D:\ego-skills`** 目录内容。
+- 插件开发或自动化测试阶段，**严禁修改 `<EGO_SKILLS_DIR>`（通过 `$env:ARS_EGO_SKILLS_DIR` 配置，Windows 默认为 `D:\ego-skills`）** 目录内容。
 
 ### 5. M3 实用工具与 Orca 科研机器人用法
 
 ```powershell
-# 1. 精读卡片清单初始化、1:1 核验与对比矩阵生成
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\reading_cards.py' init-manifest --input papers.json --cards-dir cards --scaffold --json
+# 1. 精读卡片清单初始化、1:1 核验与对比矩阵生成（以下示例以 Windows PowerShell 5.1 为例；若 PATH 中 python 非 3.12 可改用 py -3.12）
+python -I -B "$env:USERPROFILE\.gemini\config\plugins\academic-research-suite\tools\reading_cards.py" init-manifest --input papers.json --cards-dir cards --scaffold --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\reading_cards.py' audit --manifest cards\_manifest.json --json
+python -I -B "$env:USERPROFILE\.gemini\config\plugins\academic-research-suite\tools\reading_cards.py" audit --manifest cards\_manifest.json --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\reading_cards.py' matrix --manifest cards\_manifest.json --out-md matrix.md --out-csv matrix.csv --json
+python -I -B "$env:USERPROFILE\.gemini\config\plugins\academic-research-suite\tools\reading_cards.py" matrix --manifest cards\_manifest.json --out-md matrix.md --out-csv matrix.csv --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # 2. 学术写作双层只读引文核验（默认纯离线；仅显式确认后加 --online 查 Crossref/OpenAlex 元数据）
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\citation_gate.py' draft.md --cards-manifest cards\_manifest.json --out citation_audit.md --json
+python -I -B "$env:USERPROFILE\.gemini\config\plugins\academic-research-suite\tools\citation_gate.py" draft.md --cards-manifest cards\_manifest.json --out citation_audit.md --json
 if ($LASTEXITCODE -ge 2) { exit $LASTEXITCODE }
 
 # 3. 实刊文风体检、改稿前后 1:1 保真比对与投稿前巡检（纯离线只读）
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\writing_style_check.py' audit draft.md --strict --json
+python -I -B "$env:USERPROFILE\.gemini\config\plugins\academic-research-suite\tools\writing_style_check.py" audit draft.md --strict --json
 if ($LASTEXITCODE -ge 2) { exit $LASTEXITCODE }
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\writing_style_check.py' compare before.md after.md --json
+python -I -B "$env:USERPROFILE\.gemini\config\plugins\academic-research-suite\tools\writing_style_check.py" compare before.md after.md --json
 if ($LASTEXITCODE -ge 2) { exit $LASTEXITCODE }
 
 # 4. 科研绘图助手只读就绪探测与图表账本 1:1 闭合审计（零写入外部插件）
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\rda_bridge_probe.py' probe --json
+python -I -B "$env:USERPROFILE\.gemini\config\plugins\academic-research-suite\tools\rda_bridge_probe.py" probe --json
 if ($LASTEXITCODE -ge 2) { exit $LASTEXITCODE }
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\rda_bridge_probe.py' audit-ledger MANUSCRIPT-CONTEXT.md --manuscript draft.md --fail-on-warn --json
+python -I -B "$env:USERPROFILE\.gemini\config\plugins\academic-research-suite\tools\rda_bridge_probe.py" audit-ledger MANUSCRIPT-CONTEXT.md --manuscript draft.md --fail-on-warn --json
 if ($LASTEXITCODE -ge 2) { exit $LASTEXITCODE }
 ```
 
 - `citation_gate.py` 退出码语义：`0` = 全部核实无冲突；`1` = 存在未核实/冲突/0 引文（属于正常核验结论，需输出报告给用户）；`2` = 参数/路径/IO 异常。
 
-- **Orca 科研机器人（`--agent antigravity`）**：直接复用本插件目录全部技能与工具；机器人日常仅读写指定科研工作区，严禁改动本插件源码仓或 `D:\ego-skills`，并在闭源下载、MinerU 上传、Zotero 写入、联网引文核验与异构交叉审稿节点等待用户确认。
+- **Orca 科研机器人（`--agent antigravity`）**：直接复用本插件目录全部技能与工具；机器人日常仅读写指定科研工作区，严禁改动本插件源码仓或 `<EGO_SKILLS_DIR>`，并在闭源下载、MinerU 上传、Zotero 写入、联网引文核验与异构交叉审稿节点等待用户确认。
 
 ---
 
@@ -159,7 +160,7 @@ if ($LASTEXITCODE -ge 2) { exit $LASTEXITCODE }
 2. 在确认已经完成仓库四层门禁与终审验收后，再于主仓根目录执行真实安装目录升级：
 
 ```powershell
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B scripts/deploy_plugin.py --target 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite' --apply --upgrade
+python -I -B scripts/setup.py install --apply --upgrade
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 

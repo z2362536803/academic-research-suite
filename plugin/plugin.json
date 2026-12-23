@@ -2,6 +2,8 @@
   "name": "academic-research-suite",
   "displayName": "Academic Research Suite",
   "version": "0.4.0",
+  "homepage": "https://github.com/z2362536803/academic-research-suite",
+  "repository": "https://github.com/z2362536803/academic-research-suite",
   "description": "面向学术科研场景的轻量插件套件（M3 阶段）：保持 0 常驻 MCP 服务，提供 11 个科研技能（M1 检索/下载/Zotero 闭环、M2/M3 受控研究/初筛/写作/审稿、分图种三路口科研绘图协同桥接、实刊文风对齐与反防御成文及显式授权异构交叉审稿）与 12 个纯标准库工具模块（MinerU 云端解析、上游全闭包离线核验、精读卡片校验矩阵、双层只读引文核验、科研绘图只读预检与图表账本审计及确定性文风体检与改稿 1:1 保真对账）；全自动无人值守 academic-pipeline 继续禁用。",
   "suggestedPrompts": [
     "使用 paper-search-cli 检索目标主题文献并整理候选 DOI 与标题清单，或通过 ego-literature-download 获取已选定论文的 PDF",

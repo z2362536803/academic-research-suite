@@ -22,7 +22,7 @@ description: "科研绘图分图种三路口协同桥接技能（M3）：保持 
 1. **定量证据与生成式生图物理隔离（Evidence-to-Visual 契约）**：凡源自 `raw_data/` 的定量实验结果（曲线、误差棒、分布、消融对比、光谱），**严禁**路由至生成式文生图模块（`rda-concept-figure` / `rda-photo-figure`）猜像素，亦严禁无依据平滑、归一化或删异常点；必须走确定性数据绘图（⑤ Origin 或 ⑥ Python）或规范学术三线表。
 2. **截图数字化近似值强隔离（`digitized_approximation` 红线）**：第 ② 项 `rda-chart-digitize` 提取的数值本质为像素近似还原值，**仅限文献调研基线对比且必须在账本、图注或说明中显式绑定来源文献引用**，严禁混入 `raw_data/` 冒充作者原始实测数据。
 3. **画布做减法与「先看真图、再入账本」视觉门禁**：全程落实 `sci-writing-craft`「图内做减法，解释留给图外」（画布内不塞方法参数表、成串圆括号统计汇总与机理长句；多子图合并共享轴/图例/色条）。每次出图后**必须实际查看最终物理尺寸渲染图**，通过视觉复检（`visual_checked = yes`）后方可登记入 `MANUSCRIPT-CONTEXT.md` 供正文引用。
-4. **外部插件只读隔离与原作者署名保护**：对 `C:\Users\Administrator\.gemini\config\plugins\research-drawing-assistant` 严格保持**只读不改**；进入该插件执行具体制图任务时，完整遵守其原作者（`AI科研葛师兄`）规定的署名完整性检查（`attribution-integrity.md`）、首次欢迎规范与桌面软件前台现场绘制规则（新建图从可见空白画布开始，结束停在最终可编辑工程窗口）。
+4. **外部插件只读隔离与原作者署名保护**：对本机独立的 `research-drawing-assistant` 目录（默认 `$env:USERPROFILE\.gemini\config\plugins\research-drawing-assistant`，可通过 `$env:ARS_RDA_PLUGIN_DIR` 覆盖）严格保持**只读不改**；进入该插件执行具体制图任务时，完整遵守其原作者（`AI科研葛师兄`）规定的署名完整性检查（`attribution-integrity.md`）、首次欢迎规范与桌面软件前台现场绘制规则（新建图从可见空白画布开始，结束停在最终可编辑工程窗口）。
 
 ## 3. 确定性预检、路由校验与图表账本审计 CLI（Windows PowerShell 5.1）
 
@@ -30,17 +30,17 @@ description: "科研绘图分图种三路口协同桥接技能（M3）：保持 
 
 ```powershell
 # 1. 制图前只读探测本机 research-drawing-assistant 就绪状态、7 子模块与署名完整性（0=就绪，1=未装/缺失，2=路径异常）
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\rda_bridge_probe.py" probe --json
+python -I -B "<PLUGIN_ROOT>\tools\rda_bridge_probe.py" probe --json
 $probeRc = $LASTEXITCODE
 if ($probeRc -ge 2) { exit $probeRc }
 
 # 2. 按当前路口、图种与数据来源校验标准路由与合规拦截（定量 raw_data 误配文生图时返回退出码 1 阻断）
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\rda_bridge_probe.py" route --checkpoint evidence-first --figure-kind python-plot --source-type raw_data --json
+python -I -B "<PLUGIN_ROOT>\tools\rda_bridge_probe.py" route --checkpoint evidence-first --figure-kind python-plot --source-type raw_data --json
 $routeRc = $LASTEXITCODE
 if ($routeRc -ne 0) { exit $routeRc }
 
 # 3. 审计 MANUSCRIPT-CONTEXT.md 图表账本及与论文正文的 Fig./Table 引用 1:1 闭合（ERROR 恒返回 1；加 --fail-on-warn 时未完成视觉复检等 WARN 亦返回 1；输入异常返回 2）
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\rda_bridge_probe.py" audit-ledger "<MANUSCRIPT-CONTEXT.md 路径>" --manuscript "<稿件路径>" --fail-on-warn --json
+python -I -B "<PLUGIN_ROOT>\tools\rda_bridge_probe.py" audit-ledger "<MANUSCRIPT-CONTEXT.md 路径>" --manuscript "<稿件路径>" --fail-on-warn --json
 $ledgerRc = $LASTEXITCODE
 if ($ledgerRc -ge 2) { exit $ledgerRc }
 ```

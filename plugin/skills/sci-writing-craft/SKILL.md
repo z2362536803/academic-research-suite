@@ -44,17 +44,17 @@ description: "面向中英文学术论文与长文章的实刊文风对齐、反
 
 ```powershell
 # 1. 成稿或洗稿后执行文风与体例机械硬检（默认及 --strict 均在 ERROR>0 时返回退出码 1；参数/路径/IO异常返回 2）
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\writing_style_check.py" audit "<稿件路径>" --strict --json
+python -I -B "<PLUGIN_ROOT>\tools\writing_style_check.py" audit "<稿件路径>" --strict --json
 $auditRc = $LASTEXITCODE
 if ($auditRc -ge 2) { exit $auditRc }
 
 # 2. 改稿或洗稿前后执行纯正文 1:1 硬核保真对账（5 类引文区间展开、带比较符/正负号/物理单位数值、图号与情态漂移核查）
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\writing_style_check.py" compare "<修改前稿件路径>" "<修改后稿件路径>" --json
+python -I -B "<PLUGIN_ROOT>\tools\writing_style_check.py" compare "<修改前稿件路径>" "<修改后稿件路径>" --json
 $cmpRc = $LASTEXITCODE
 if ($cmpRc -ge 2) { exit $cmpRc }
 
 # 3. 投稿前主附文、Excel 附表、Highlights 与双盲匿名全套巡检
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\writing_style_check.py" submission-check "<主稿路径>" --supp "<补充材料路径>" --json
+python -I -B "<PLUGIN_ROOT>\tools\writing_style_check.py" submission-check "<主稿路径>" --supp "<补充材料路径>" --json
 $subRc = $LASTEXITCODE
 if ($subRc -ge 2) { exit $subRc }
 ```

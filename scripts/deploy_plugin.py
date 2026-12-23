@@ -11,11 +11,15 @@ import subprocess
 import sys
 import tempfile
 
-DEFAULT_TARGET = r"C:\Users\Administrator\.gemini\config\plugins\academic-research-suite"
+DEFAULT_TARGET = os.path.join(
+    os.path.expanduser("~"), ".gemini", "config", "plugins", "academic-research-suite"
+)
 
 
-def _load_sibling(name: str):
+def _load_sibling(name: str, *, required: bool = True):
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{name}.py")
+    if not required and not os.path.isfile(path):
+        return None
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Cannot load {name}.py from {path}")
@@ -25,6 +29,7 @@ def _load_sibling(name: str):
 
 
 upgrade = _load_sibling("deploy_upgrade")
+guard = _load_sibling("path_guard", required=False)
 journal = upgrade.journal
 policy = upgrade.policy
 
@@ -36,6 +41,37 @@ def paths_overlap(norm_a: str, norm_b: str) -> bool:
         return False
     common = os.path.commonpath([norm_a, norm_b])
     return common == norm_a or common == norm_b
+
+
+def _validate_protected_zones(target_abs: str) -> None:
+    if guard is not None:
+        guard.validate_deploy_protected_zones(target_abs)
+        return
+    home = os.path.expanduser("~")
+    norm_t = policy.norm_cmp(target_abs)
+    auth = policy.norm_cmp(os.path.join(home, ".gemini", "config", "plugins", "academic-research-suite"))
+    gp = os.path.dirname(os.path.dirname(os.path.abspath(target_abs)))
+    norm_gp = policy.norm_cmp(gp) if gp and os.path.dirname(gp) != gp else ""
+    zones = [
+        os.path.join(home, "Zotero"),
+        os.path.join(home, ".gemini", "config", "plugins", "research-drawing-assistant"),
+        r"D:\ego-skills" if os.name == "nt" else os.path.join(home, "ego-skills"),
+    ]
+    for ev in ("ARS_EGO_SKILLS_DIR", "ARS_RDA_PLUGIN_DIR"):
+        if (val := os.environ.get(ev)) is not None and val != "":
+            policy.reject_unc_or_device_path(val)
+            drv, tail = os.path.splitdrive(val)
+            valid_abs = (len(drv) == 2 and drv[0].isascii() and drv[0].isalpha() and drv[1] == ":" and bool(tail) and tail[0] in "\\/") if os.name == "nt" else val.startswith("/")
+            if not valid_abs or os.path.dirname(os.path.abspath(val)) == os.path.abspath(val) or (os.path.lexists(val) and not os.path.isdir(val)):
+                raise ValueError(f"Invalid {ev}: {val}")
+            zones.append(val)
+    for z in zones:
+        nz = policy.norm_cmp(z)
+        if paths_overlap(norm_t, nz) or (norm_gp and journal.is_same_or_inside(norm_gp, nz)):
+            raise ValueError(f"Target overlaps protected read-only directory {z}: {target_abs}")
+    cfg = policy.norm_cmp(os.path.join(home, ".gemini", "config"))
+    if paths_overlap(norm_t, cfg) and norm_t != auth:
+        raise ValueError(f"Target overlaps protected ~/.gemini/config outside authorized plugin path: {target_abs}")
 
 
 def validate_target_safety(target_abs: str, source_abs: str, repo_root_abs: str) -> bool:
@@ -50,14 +86,17 @@ def validate_target_safety(target_abs: str, source_abs: str, repo_root_abs: str)
         raise ValueError(f"Target must not overlap with source: {target_abs} vs {source_abs}")
     if paths_overlap(norm_target, norm_repo):
         raise ValueError(f"Target must not overlap with repo root: {target_abs} vs {repo_root_abs}")
+    _validate_protected_zones(target_abs)
     return target_exists
 
 
-def run_gates_check(plugin_dir: str, gates_script: str) -> None:
-    proc = subprocess.run(
-        [sys.executable, "-I", "-B", gates_script, "--plugin-dir", plugin_dir],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
-    )
+def run_gates_check(plugin_dir: str, gates_script: str, repo_root: str | None = None) -> None:
+    cmd = [sys.executable, "-I", "-B", gates_script]
+    if repo_root is not None and os.path.isfile(os.path.join(os.path.dirname(gates_script), "check_upstream_ars.py")):
+        if policy.norm_cmp(plugin_dir) == policy.norm_cmp(os.path.join(repo_root, "plugin")):
+            cmd.extend(["--repo-root", repo_root])
+    cmd.extend(["--plugin-dir", plugin_dir])
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     if proc.returncode != 0:
         detail = proc.stderr.strip() or proc.stdout.strip()
         raise ValueError(f"Source payload failed check_gates:\n{detail}")
@@ -154,10 +193,11 @@ def main(argv: list[str] | None = None) -> int:
         target_abs = os.path.abspath(args.target)
 
         source_dirs, source_files = policy.validate_plugin_layout(source_abs)
-        run_gates_check(source_abs, gates_script)
+        run_gates_check(source_abs, gates_script, repo_root=repo_root)
 
         if not args.apply:
             target_exists = validate_target_safety(target_abs, source_abs, repo_root)
+            journal.select_stage_base(target_abs)
             if not target_exists:
                 print(f"[dry-run] Planned deployment to {target_abs}:")
                 for rel in sorted(source_files):

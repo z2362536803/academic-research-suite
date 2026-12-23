@@ -30,7 +30,7 @@ description: "受控 MIT 薄桥接技能（M3）：基于上游学术写作方�
 在读取任何上游参考文档前，必须先执行随包离线核验命令（Windows PowerShell 5.1，禁止使用 `&&` 或 `||`）：
 
 ```powershell
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\upstream_ars_verify.py" --skill ars-academic-paper --json
+python -I -B "<PLUGIN_ROOT>\tools\upstream_ars_verify.py" --skill ars-academic-paper --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
@@ -45,7 +45,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   - 必须通过随包只读工具 `<PLUGIN_ROOT>\tools\citation_gate.py` 执行（绝不修改或覆写输入稿件）：
     ```powershell
     # 默认纯离线核查（本地 Zotero 10 + 本轮卡片清单，0 网络请求）
-    & 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\citation_gate.py" "<稿件路径>" --cards-manifest "<cards/_manifest.json 路径>" --json
+    python -I -B "<PLUGIN_ROOT>\tools\citation_gate.py" "<稿件路径>" --cards-manifest "<cards/_manifest.json 路径>" --json
     if ($LASTEXITCODE -ge 2) { exit $LASTEXITCODE }
     ```
   - **退出码语义**：`0` = 全部核实无冲突；`1` = 存在未核实/冲突/0 引文（属于正常核验结论，需输出报告给用户，勿当作脚本报错中断）；`2` = 参数/路径/IO 异常。
@@ -76,7 +76,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 **M1 交接与门禁强制执行条款**：
 1. **交接确认不替代上传确认**：用户回复确认上述交接块，仅表示同意切换至对应单步 M1 动作，**绝不等同于** MinerU 云端上传确认。
-2. **强制加载完整 M1 四条硬门禁**：进入任何 M1 动作前，必须先加载并严格执行 `research-workflow` 中的完整 M1 四条硬门禁——包括：PDF 下载后必须保持 `D:\ego-skills` 严格只读并独立运行 `verify_pdf.py` 复核同时满足 `doi_match == true` 且 `title_match == true` 双字段（单字段命中一律视作 `unverified` 并停下等待人工核验，无 DOI 论文须完成 `title_match == true`、题录人工视觉核对及用户明确确认）；每次调用 `tools/mineru_cloud.py` 上传 MinerU 云端前必须单独再次获得用户明确确认；Zotero 严格本地读写分离（`zotero-cli` 仅在 `$env:ZOTERO_LOCAL = 'true'` 且清除云端环境变量下执行只读查询，写入一律经由 `ego-zotero-connector` 对接本机 Zotero 10 Desktop，严禁回退云端 API）；严格遵守 AGPL-3.0-or-later 隔离（严禁调用 `zotero-cli plugin` 或打包/转交 AGPL 产物）。
+2. **强制加载完整 M1 四条硬门禁**：进入任何 M1 动作前，必须先加载并严格执行 `research-workflow` 中的完整 M1 四条硬门禁——包括：PDF 下载后必须保持 `<EGO_SKILLS_DIR>` 严格只读并独立运行 `verify_pdf.py` 复核同时满足 `doi_match == true` 且 `title_match == true` 双字段（单字段命中一律视作 `unverified` 并停下等待人工核验，无 DOI 论文须完成 `title_match == true`、题录人工视觉核对及用户明确确认）；每次调用 `tools/mineru_cloud.py` 上传 MinerU 云端前必须单独再次获得用户明确确认；Zotero 严格本地读写分离（`zotero-cli` 仅在 `$env:ZOTERO_LOCAL = 'true'` 且清除云端环境变量下执行只读查询，写入一律经由 `ego-zotero-connector` 对接本机 Zotero 10 Desktop，严禁回退云端 API）；严格遵守 AGPL-3.0-or-later 隔离（严禁调用 `zotero-cli plugin` 或打包/转交 AGPL 产物）。
 3. **单步收口后回交用户**：该 M1 单步操作完成后，必须停下并等待用户明确指示，再继续当前 M2 任务，严禁自动串联回流或越步执行。
 
 ## 5. M3 能力与禁用边界声明

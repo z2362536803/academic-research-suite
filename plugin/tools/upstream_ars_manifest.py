@@ -20,7 +20,7 @@ UPSTREAM_META: dict[str, str] = {
 
 STORAGE_META: dict[str, str] = {
     "default_relative_dir": ".upstream/academic-research-skills",
-    "default_absolute_dir": r"D:\multiple-academic\.upstream\academic-research-skills",
+    "default_absolute_dir": "~/.ars-upstream/academic-research-skills",
     "env_var": "ARS_UPSTREAM_DIR",
     "sparse_checkout_mode": "no-cone-exact",
 }

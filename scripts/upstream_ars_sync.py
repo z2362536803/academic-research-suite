@@ -3,25 +3,11 @@
 
 from __future__ import annotations
 
-import argparse
-import hashlib
-import importlib.util
-import json
-import os
-import re
-import secrets
-import sys
-import tempfile
+import argparse, hashlib, importlib.util, json, os, re, secrets, sys, tempfile
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _DEFAULT_REPO_ROOT = os.path.dirname(_SCRIPT_DIR)
 _DEFAULT_LOCK_PATH = os.path.join(_SCRIPT_DIR, "upstream_ars_lock.json")
-FORBIDDEN_ZONES = (
-    r"C:\Users\Administrator\.gemini\config",
-    r"C:\Users\Administrator\.gemini\config\plugins\academic-research-suite",
-    r"C:\Users\Administrator\Zotero",
-    r"D:\ego-skills",
-)
 
 
 def _load_sibling(filename: str):
@@ -35,21 +21,36 @@ def _load_sibling(filename: str):
 
 
 policy = _load_sibling("payload_policy.py")
+guard = _load_sibling("path_guard.py")
 git_ops = _load_sibling("upstream_ars_git.py")
 _rmtree_force = git_ops.rmtree_force
 
 
-def load_lock_data(lock_path: str = _DEFAULT_LOCK_PATH) -> dict[str, object]:
-    """Load and strictly parse upstream_ars_lock.json."""
-    return policy.parse_strict_json_object(
+def _validate_lock_shape(data: object, *, verify_pin: bool) -> dict[str, object]:
+    if not isinstance(data, dict):
+        raise ValueError("Lock data must be a JSON object")
+    if verify_pin:
+        chk = _load_sibling("check_upstream_ars.py")
+        errs: list[str] = []
+        if not chk._validate_lock_data(data, "upstream_ars_lock.json", errs):
+            raise ValueError("; ".join(errs))
+        return data
+    up, st, files = data.get("upstream"), data.get("storage"), data.get("files")
+    if not isinstance(up, dict) or not all(isinstance(up.get(k), str) and str(up[k]).strip() for k in ("repo_url", "tag", "commit")):
+        raise ValueError("Lock data missing valid upstream metadata (repo_url/tag/commit)")
+    if not isinstance(st, dict) or not all(isinstance(st.get(k), str) and str(st[k]).strip() for k in ("env_var", "default_relative_dir")):
+        raise ValueError("Lock data missing valid storage metadata")
+    if not isinstance(files, list) or not files or not all(isinstance(f, dict) and isinstance(f.get("path"), str) and isinstance(f.get("bytes"), int) and isinstance(f.get("sha256"), str) for f in files):
+        raise ValueError("Lock data missing valid files list")
+    return data
+
+
+def load_lock_data(lock_path: str = _DEFAULT_LOCK_PATH, *, verify_pin: bool = True) -> dict[str, object]:
+    """Load, strictly parse, and pin-verify upstream_ars_lock.json."""
+    data = policy.parse_strict_json_object(
         policy.read_text_lf_no_bom(lock_path, "upstream_ars_lock.json"), "upstream_ars_lock.json"
     )
-
-
-def _paths_overlap(norm_a: str, norm_b: str) -> bool:
-    if os.path.splitdrive(norm_a)[0] != os.path.splitdrive(norm_b)[0]:
-        return False
-    return os.path.commonpath([norm_a, norm_b]) in (norm_a, norm_b)
+    return _validate_lock_shape(data, verify_pin=verify_pin)
 
 
 def resolve_and_validate_target(
@@ -58,33 +59,26 @@ def resolve_and_validate_target(
 ) -> str:
     """Resolve target path and enforce local, reparse, repo, and zone boundaries."""
     storage = lock_data["storage"]
-    env_val = (os.environ if env is None else env).get(str(storage["env_var"]), "")
+    eff_env = os.environ if env is None else env
+    env_val = eff_env.get(str(storage["env_var"]), "")
     raw, explicit = (
         (target_arg, True) if target_arg is not None
         else (env_val, True) if env_val != ""
         else (os.path.join(repo_root, *str(storage["default_relative_dir"]).split("/")), False)
     )
-    policy.reject_unc_or_device_path(raw)
     if explicit:
-        if os.name == "nt":
-            drive, tail = os.path.splitdrive(raw)
-            if len(drive) != 2 or not (drive[0].isascii() and drive[0].isalpha() and drive[1] == ":") or not tail or tail[0] not in ("\\", "/"):
-                raise ValueError(f"Target must be a Windows drive-letter absolute path: {raw}")
-        elif not os.path.isabs(raw):
-            raise ValueError(f"Relative target path rejected: {raw}")
-        if ".." in re.split(r"[\\/]+", raw):
-            raise ValueError(f"Parent traversal '..' not allowed in target: {raw}")
-    abs_target = os.path.abspath(raw)
+        abs_target = guard.validate_local_abs_path(raw, "target")
+    else:
+        policy.reject_unc_or_device_path(raw)
+        abs_target = guard.validate_local_abs_path(os.path.abspath(raw), "target")
     policy.check_ancestors_no_reparse(abs_target)
-    if os.path.splitdrive(abs_target)[1] in ("\\", "/", "") or os.path.dirname(abs_target) == abs_target:
-        raise ValueError(f"Filesystem or drive root rejected as target: {abs_target}")
-    norm_t, abs_t_cmp = policy.norm_cmp(abs_target), os.path.normcase(abs_target)
-    for zone in FORBIDDEN_ZONES:
-        if _paths_overlap(abs_t_cmp, os.path.normcase(os.path.abspath(zone))) or _paths_overlap(norm_t, policy.norm_cmp(zone)):
+    for zone in guard.collect_protected_zones(eff_env):
+        if guard.paths_overlap(abs_target, zone):
             raise ValueError(f"Target overlaps forbidden read-only directory {zone}: {abs_target}")
-    norm_repo, norm_up = policy.norm_cmp(repo_root), policy.norm_cmp(os.path.join(repo_root, ".upstream"))
-    in_up = norm_t != norm_up and _paths_overlap(norm_t, norm_up) and os.path.commonpath([norm_t, norm_up]) == norm_up
-    if _paths_overlap(norm_t, norm_repo) and not in_up:
+    norm_t, norm_repo = policy.norm_cmp(abs_target), policy.norm_cmp(repo_root)
+    norm_up = policy.norm_cmp(os.path.join(repo_root, ".upstream"))
+    in_up = norm_t != norm_up and guard.paths_overlap(abs_target, os.path.join(repo_root, ".upstream")) and os.path.commonpath([norm_t, norm_up]) == norm_up
+    if guard.paths_overlap(abs_target, repo_root) and not in_up:
         raise ValueError(f"Target overlaps repo root or tracked path (only .upstream/<subdir> allowed): {abs_target}")
     return abs_target
 
@@ -170,7 +164,7 @@ def verify_managed_checkout(target_abs: str, repo_url: str) -> list[str]:
             errors.append(f"Refusing takeover: .git toplevel is not {target_abs}")
     if (org := git_ops.git_capture(target_abs, env, "git remote get-url origin", errors, "remote", "get-url", "origin")) is not None:
         if not _same_origin_url(org_s := org.decode("utf-8", errors="replace").strip(), repo_url):
-            errors.append(f"Refusing takeover: origin URL mismatch ({org_s} != {repo_url})")
+            errors.append(f"Refusing takeover: origin URL mismatch ({guard.scrub_secrets(org_s)} != {guard.scrub_secrets(repo_url)})")
     head_b = git_ops.git_capture(target_abs, env, "git rev-parse HEAD", errors, "rev-parse", "--verify", "HEAD^{commit}")
     head_s = None if head_b is None else head_b.decode("utf-8", errors="replace").strip()
     if (refs := git_ops.git_capture(
@@ -213,10 +207,8 @@ def _allocate_backup_path(target_abs: str) -> str:
 
 
 def _warn_stderr(msg: str) -> None:
-    try:
-        print(msg, file=sys.stderr)
-    except UnicodeEncodeError:
-        print(msg.encode("ascii", errors="replace").decode("ascii"), file=sys.stderr)
+    try: print(msg, file=sys.stderr)
+    except UnicodeEncodeError: print(msg.encode("ascii", errors="replace").decode("ascii"), file=sys.stderr)
 
 
 def _apply_atomic_sync(
@@ -273,50 +265,65 @@ def run_sync(
     lock_data: dict[str, object] | None = None, repo_root: str = _DEFAULT_REPO_ROOT, env: dict[str, str] | None = None,
 ) -> dict[str, object]:
     """Execute dry-run, --verify-only, or --apply and return structured result."""
-    data = load_lock_data() if lock_data is None else lock_data
-    eff_url = str(data["upstream"]["repo_url"]) if repo_url is None else repo_url
+    mode = "apply" if apply else ("verify-only" if verify_only else "dry-run")
     res: dict[str, object] = {
-        "status": "ERROR", "exit_code": 1, "mode": "apply" if apply else ("verify-only" if verify_only else "dry-run"),
-        "target": target or "", "repo_url": eff_url, "tag": data["upstream"]["tag"],
-        "commit": data["upstream"]["commit"], "file_count": len(data["files"]),
-        "total_bytes": sum(int(x["bytes"]) for x in data["files"]), "errors": [],
+        "status": "ERROR", "exit_code": 1, "mode": mode, "target": guard.scrub_secrets(target or ""),
+        "repo_url": guard.scrub_secrets(repo_url or ""), "tag": "", "commit": "", "file_count": 0, "total_bytes": 0, "errors": [],
     }
+    def _done() -> dict[str, object]:
+        s_env = os.environ if env is None else {**os.environ, **env}
+        for k in ("repo_url", "tag", "commit"):
+            res[k] = guard.scrub_secrets(str(res[k]), s_env)
+        res["errors"] = [guard.scrub_secrets(str(e), s_env) for e in res["errors"]]
+        if int(res["exit_code"]) != 0: res["target"] = guard.scrub_secrets(str(res["target"]), s_env)
+        return res
+
     if apply and verify_only:
         res["errors"], res["exit_code"] = ["--apply and --verify-only cannot be used together"], 2
-        return res
+        return _done()
+    try:
+        data = _validate_lock_shape(load_lock_data() if lock_data is None else lock_data, verify_pin=False)
+    except (ValueError, OSError, RuntimeError, KeyError, TypeError) as exc:
+        res["errors"] = [f"Invalid upstream lockfile: {exc}"]
+        return _done()
+    eff_url = str(data["upstream"]["repo_url"]) if repo_url is None else repo_url
+    res.update({
+        "repo_url": eff_url, "tag": data["upstream"]["tag"], "commit": data["upstream"]["commit"],
+        "file_count": len(data["files"]), "total_bytes": sum(int(x["bytes"]) for x in data["files"]),
+    })
     try:
         res["target"] = target_abs = resolve_and_validate_target(target, data, repo_root=repo_root, env=env)
     except (ValueError, OSError) as exc:
         res["status"], res["exit_code"], res["errors"] = "UNSAFE_PATH", 3, [str(exc)]
-        return res
+        return _done()
     try:
         if verify_only:
             errs = verify_checkout(target_abs, data, require_git=True)
             res["errors"], (res["status"], res["exit_code"]) = errs, (("VERIFIED", 0) if not errs else ("VERIFY_FAILED", 4))
-            return res
+            return _done()
         exists = os.path.lexists(target_abs)
         if exists and not os.path.isdir(target_abs):
             res["errors"] = [f"Target exists and is not a directory: {target_abs}"]
-            return res
+            return _done()
         if exists and not verify_checkout(target_abs, data, require_git=True):
             res["status"], res["exit_code"] = "UP_TO_DATE", 0
-            return res
+            return _done()
         if exists and os.listdir(target_abs) and (m_errs := verify_managed_checkout(target_abs, eff_url)):
             res["status"], res["exit_code"], res["errors"] = "REFUSED_UNMANAGED", 1, m_errs
-            return res
+            return _done()
         if not apply:
             res["status"], res["exit_code"] = ("PLANNED_UPGRADE" if exists else "PLANNED_SYNC"), 0
-            return res
+            return _done()
     except OSError as exc:
         res["status"], res["exit_code"], res["errors"] = ("VERIFY_FAILED", 4, [str(exc)]) if verify_only else ("ERROR", 1, [str(exc)])
-        return res
+        return _done()
     try:
         _apply_atomic_sync(target_abs, eff_url, data, expect_exists=exists)
     except Exception as exc:
         res["status"], res["exit_code"], res["errors"] = "SYNC_FAILED", 1, [str(exc)]
-        return res
+        return _done()
     res["status"], res["exit_code"] = "APPLIED", 0
-    return res
+    return _done()
 
 
 def main(argv: list[str] | None = None) -> int:

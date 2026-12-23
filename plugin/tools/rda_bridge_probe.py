@@ -6,7 +6,7 @@ import argparse, importlib.util, json, os, re, sys
 
 sys.dont_write_bytecode = True
 
-DEFAULT_RDA_DIR = r"C:\Users\Administrator\.gemini\config\plugins\research-drawing-assistant"
+DEFAULT_RDA_DIR = os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "research-drawing-assistant")
 ENV_RDA_DIR = "ARS_RDA_PLUGIN_DIR"
 SUBSKILLS = ("rda-editable-figure", "rda-chart-digitize", "rda-concept-figure", "rda-photo-figure", "rda-origin", "rda-python-plot", "rda-visio")
 CHECKPOINTS = ("evidence-first", "method-to-diagram", "post-draft")
@@ -329,9 +329,9 @@ def main(argv: list[str] | None = None) -> int:
             rc = 1 if (int(res["error_count"]) > 0 or (args.fail_on_warn and int(res["warn_count"]) > 0)) else 0
             res["exit_code"], res["status"] = rc, ("OK" if rc == 0 else "FAILED")
     except (ProbeInputError, ValueError, OSError) as exc:
-        print(json.dumps({"status": "INPUT_ERROR", "exit_code": 2, "error": str(exc)}, ensure_ascii=False) if getattr(args, "json", False) else f"ERROR: {exc}", file=(sys.stdout if getattr(args, "json", False) else sys.stderr))
+        print(json.dumps({"status": "INPUT_ERROR", "exit_code": 2, "error": str(exc)}, ensure_ascii=True) if getattr(args, "json", False) else f"ERROR: {exc}", file=(sys.stdout if getattr(args, "json", False) else sys.stderr))
         return 2
-    print(json.dumps(res, ensure_ascii=False, indent=(2 if args.json else None)))
+    print(json.dumps(res, ensure_ascii=True, indent=(2 if args.json else None)))
     return rc
 
 

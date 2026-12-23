@@ -1,11 +1,11 @@
 ---
 name: paper-search-cli
-description: "调用本地 paper-search.exe 对 25 个学术数据源执行多源文献检索，输出候选论文标题、DOI、作者、年份与引用量，用于 M1 文献调研与下载清单生成。"
+description: "调用本地 paper-search CLI 对 25 个学术数据源执行多源文献检索，输出候选论文标题、DOI、作者、年份与引用量，用于 M1 文献调研与下载清单生成。"
 ---
 
 # 多源文献检索（`paper-search-cli`）
 
-本技能绑定本机 CLI：`C:\Users\Administrator\.local\bin\paper-search.exe`（MIT 许可，无常驻 MCP 占用）。
+本技能绑定本机 `paper-search` CLI（MIT 许可，无常驻 MCP 占用；优先从 `PATH` 调用，或通过 `"$env:USERPROFILE\.local\bin\paper-search.exe"` / `~/.local/bin/paper-search` 调用）。
 
 ## 已验证 CLI 子命令与参数
 
@@ -16,7 +16,7 @@ description: "调用本地 paper-search.exe 对 25 个学术数据源执行多�
 `acm`, `arxiv`, `base`, `biorxiv`, `citeseerx`, `core`, `crossref`, `dblp`, `doaj`, `europepmc`, `google_scholar`, `hal`, `iacr`, `medrxiv`, `openaire`, `openalex`, `openreview`, `pmc`, `pubmed`, `scopus`, `semantic`, `ssrn`, `unpaywall`, `wos`, `zenodo`
 
 ```powershell
-& 'C:\Users\Administrator\.local\bin\paper-search.exe' sources
+paper-search sources
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
@@ -37,7 +37,7 @@ search [-n MAX_RESULTS] [-s SOURCES] [--source-timeout SECONDS] [-y YEAR] [--sor
 
 ```powershell
 # 针对高信噪比来源检索，设置每源最多 10 条与 25 秒超时
-& 'C:\Users\Administrator\.local\bin\paper-search.exe' search -n 10 -s 'openalex,crossref,semantic,arxiv,dblp' --source-timeout 25 --sort relevance "physics-informed neural networks"
+paper-search search -n 10 -s 'openalex,crossref,semantic,arxiv,dblp' --source-timeout 25 --sort relevance "physics-informed neural networks"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
@@ -45,7 +45,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 ```powershell
 # 示例：组合已验证源并按引用排序
-& 'C:\Users\Administrator\.local\bin\paper-search.exe' search -n 15 -s 'openalex,crossref,semantic,arxiv' --source-timeout 30 -y '2021-2026' --sort citations "transformer battery state of health"
+paper-search search -n 15 -s 'openalex,crossref,semantic,arxiv' --source-timeout 30 -y '2021-2026' --sort citations "transformer battery state of health"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 

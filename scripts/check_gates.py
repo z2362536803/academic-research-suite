@@ -9,7 +9,6 @@ import importlib.util
 import json
 import os
 import re
-import subprocess
 import sys
 
 
@@ -139,12 +138,14 @@ def check_git_tracked_paths(repo_root: str, errors: list[str]) -> None:
         return
     if not exists:
         return
-    proc = subprocess.run(["git", "-C", repo_root, "ls-files", "-z"], capture_output=True, check=False)
-    if proc.returncode != 0:
-        detail = proc.stderr.decode("utf-8", errors="replace").strip()
-        errors.append(f"git ls-files failed for {repo_root}: {detail}")
+    if (guard := _load_sibling("path_guard.py", required=False)) is None:
+        errors.append("Missing required sibling module: path_guard.py")
         return
-    for raw_item in proc.stdout.split(b"\x00"):
+    rc, stdout_b, err_s = guard.run_git_ls_files(repo_root)
+    if rc != 0:
+        errors.append(f"git ls-files failed for {repo_root}: {err_s}")
+        return
+    for raw_item in stdout_b.split(b"\x00"):
         if not raw_item:
             continue
         rel = raw_item.decode("utf-8", errors="surrogateescape").replace("\\", "/")

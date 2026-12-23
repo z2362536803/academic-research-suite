@@ -4,12 +4,27 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import os
 import shutil
 import stat
 import subprocess
 from collections.abc import Iterable, Mapping
 
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load_path_guard():
+    path = os.path.join(_SCRIPTS_DIR, "path_guard.py")
+    spec = importlib.util.spec_from_file_location("ars_git_path_guard", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Cannot load path_guard.py from {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+guard = _load_path_guard()
 DEVNULL_PATH = os.devnull
 
 BASE_GIT_CONFIG: tuple[str, ...] = (
@@ -48,9 +63,9 @@ def build_isolated_git_env(
     *,
     offline: bool = False,
 ) -> dict[str, str]:
-    """Return a minimal Git environment stripping all GIT_* keys case-insensitively."""
+    """Return a minimal Git environment stripping GIT_* and secret keys case-insensitively."""
     source = os.environ if base_env is None else base_env
-    env = {k: v for k, v in source.items() if not k.upper().startswith("GIT_")}
+    env = {k: v for k, v in guard.strip_secret_env(source).items() if not k.upper().startswith("GIT_")}
     env.update({
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": DEVNULL_PATH,
@@ -63,14 +78,23 @@ def build_isolated_git_env(
     return env
 
 
+def resolve_safe_git(env: Mapping[str, str] | None = None) -> str:
+    """Resolve git strictly from trusted absolute PATH entries (never implicit CWD)."""
+    git_bin = guard.find_trusted_executable("git", env=env, require_exe_on_win=True, check_reparse_on_win=True)
+    if git_bin is None:
+        raise FileNotFoundError("git executable not found in trusted absolute PATH")
+    return git_bin
+
+
 def build_git_cmd(
     repo_dir: str | None,
     *args: str,
     no_locks: bool = False,
     extra_config: tuple[str, ...] = (),
+    git_bin: str | None = None,
 ) -> list[str]:
     """Construct a hardened git command line with safety config overrides."""
-    cmd = ["git"]
+    cmd = [git_bin or resolve_safe_git()]
     if no_locks:
         cmd.append("--no-optional-locks")
     for cfg in (*BASE_GIT_CONFIG, *extra_config):
@@ -88,18 +112,19 @@ def run_git(
     no_locks: bool = False,
     extra_config: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[bytes]:
-    """Execute git directly without shell invocation."""
-    cmd = build_git_cmd(repo_dir, *args, no_locks=no_locks, extra_config=extra_config)
-    return subprocess.run(cmd, env=dict(env), capture_output=True, check=False)
+    """Execute git directly without shell invocation using validated absolute binary."""
+    git_bin = resolve_safe_git(env)
+    cmd = build_git_cmd(repo_dir, *args, no_locks=no_locks, extra_config=extra_config, git_bin=git_bin)
+    return subprocess.run(cmd, env=guard.strip_secret_env(env), capture_output=True, check=False)
 
 
 def format_git_error(proc: subprocess.CompletedProcess[bytes], label: str) -> str:
-    """Format a concise error message for a non-zero git subprocess exit."""
+    """Format a concise, secret-scrubbed error message for a non-zero git subprocess exit."""
     msg = (
         proc.stderr.decode("utf-8", errors="replace").strip()
         or proc.stdout.decode("utf-8", errors="replace").strip()
     )
-    return f"{label} failed (rc={proc.returncode}): {msg}"
+    return f"{label} failed (rc={proc.returncode}): {guard.scrub_secrets(msg)}"
 
 
 def git_capture(
@@ -116,7 +141,7 @@ def git_capture(
             repo_dir, env, *args, no_locks=True, extra_config=("protocol.allow=never", *extra_config),
         )
     except OSError as exc:
-        errors.append(f"{label} failed to start: {exc}")
+        errors.append(f"{label} failed to start: {guard.scrub_secrets(str(exc))}")
         return None
     if proc.returncode != 0:
         errors.append(format_git_error(proc, label))

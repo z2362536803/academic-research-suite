@@ -3,17 +3,7 @@
 
 from __future__ import annotations
 
-import contextlib
-import copy
-import hashlib
-import importlib.util
-import io
-import json
-import os
-import subprocess
-import sys
-import tempfile
-import unittest
+import contextlib, copy, hashlib, importlib.util, io, json, os, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -24,11 +14,8 @@ LOCK_PATH = os.path.join(SCRIPTS_DIR, "upstream_ars_lock.json")
 def _load_sync_module():
     path = os.path.join(SCRIPTS_DIR, "upstream_ars_sync.py")
     spec = importlib.util.spec_from_file_location("upstream_ars_sync", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Cannot load {path}")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    if spec is None or spec.loader is None: raise RuntimeError(f"Cannot load {path}")
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); return mod
 
 
 sync = _load_sync_module()
@@ -137,6 +124,7 @@ class TestLockAndPathSafety(unittest.TestCase):
                 os.path.abspath(t_arg),
             )
 
+        home = os.path.expanduser("~")
         bad_targets = [
             "", "   ", "relative\\dir", "D:drive_rel", "\\root_no_drive",
             "D:\\bad\x00path", r"\\server\share\ars", "//server/share/ars", r"\\?\D:\tmp\ars",
@@ -144,12 +132,12 @@ class TestLockAndPathSafety(unittest.TestCase):
             os.path.join(REPO_ROOT, ".upstream"), os.path.join(REPO_ROOT, "plugin", "ars"),
             os.path.join(REPO_ROOT, "scripts", "ars"), os.path.join(REPO_ROOT, "tests", "ars"),
             os.path.join(REPO_ROOT, ".git", "ars"),
-            r"C:\Users\Administrator\.gemini\config", r"C:\Users\Administrator\.gemini\config\sub",
-            r"C:\Users\Administrator\.gemini",
-            r"C:\Users\Administrator\.gemini\config\plugins\academic-research-suite",
-            r"C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\sub",
-            r"C:\Users\Administrator\Zotero", r"C:\Users\Administrator\Zotero\storage",
-            r"C:\Users\Administrator", r"D:\ego-skills", r"D:\ego-skills\sub",
+            os.path.join(home, ".gemini", "config"), os.path.join(home, ".gemini", "config", "sub"),
+            os.path.join(home, ".gemini"),
+            os.path.join(home, ".gemini", "config", "plugins", "academic-research-suite"),
+            os.path.join(home, ".gemini", "config", "plugins", "academic-research-suite", "sub"),
+            os.path.join(home, "Zotero"), os.path.join(home, "Zotero", "storage"),
+            home, *((r"D:\ego-skills", r"D:\ego-skills\sub") if os.name == "nt" else ()),
         ]
         for bad in bad_targets:
             with self.subTest(bad=bad):
@@ -161,8 +149,11 @@ class TestLockAndPathSafety(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             real_dir, junc = os.path.join(tmp, "real_dir"), os.path.join(tmp, "junc_dir")
             os.makedirs(real_dir)
-            proc = subprocess.run(["cmd", "/c", "mklink", "/J", junc, real_dir], capture_output=True, text=True)
-            self.assertEqual(proc.returncode, 0, proc.stderr)
+            if os.name == "nt":
+                proc = subprocess.run(["cmd", "/c", "mklink", "/J", junc, real_dir], capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+            else:
+                os.symlink(real_dir, junc)
             try:
                 for candidate in (junc, os.path.join(junc, "nested")):
                     res = sync.run_sync(target=candidate, lock_data=lock, repo_root=REPO_ROOT, env={})
@@ -170,7 +161,7 @@ class TestLockAndPathSafety(unittest.TestCase):
                     self.assertEqual(res["status"], "UNSAFE_PATH")
             finally:
                 if os.path.lexists(junc):
-                    os.rmdir(junc)
+                    os.rmdir(junc) if os.name == "nt" else os.unlink(junc)
 
 
 class TestOfflineBareSyncAndAnomalies(unittest.TestCase):
@@ -237,9 +228,12 @@ class TestOfflineBareSyncAndAnomalies(unittest.TestCase):
         outside = os.path.join(self.root, "outside_dir")
         os.makedirs(outside)
         inner_junc = os.path.join(target, "shared", "evil_junc")
-        subprocess.run(["cmd", "/c", "mklink", "/J", inner_junc, outside], check=True, capture_output=True)
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", inner_junc, outside], check=True, capture_output=True)
+        else:
+            os.symlink(outside, inner_junc)
         self.assertEqual(sync.run_sync(target=target, verify_only=True, lock_data=self.test_lock, env={})["exit_code"], 4)
-        os.rmdir(inner_junc)
+        os.rmdir(inner_junc) if os.name == "nt" else os.unlink(inner_junc)
 
         os.unlink(os.path.join(target, "NOTICE.md"))
         self.assertEqual(sync.run_sync(target=target, verify_only=True, lock_data=self.test_lock, env={})["exit_code"], 4)

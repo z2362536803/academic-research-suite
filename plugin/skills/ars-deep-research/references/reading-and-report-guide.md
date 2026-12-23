@@ -9,7 +9,7 @@
 ### 1.1 第一段：用 `reading_cards.py init-manifest` 固化本次纳入清单并抽卡
 - **先运行 `init-manifest` 固化`本次纳入清单`**：每轮精读开始前，准备本轮纳入论文元数据 JSON（`papers.json`，含 `paper_id`、`title`、`group` 等），在当前调研工作区调用 `<PLUGIN_ROOT>\tools\reading_cards.py` 生成受控清单 `_manifest.json` 与可读版 `_manifest.md`（位于 `cards/` 或独立子目录 `cards/<run-id>/`，避免跨轮复用工作区时混入旧轮次卡片）：
   ```powershell
-  & 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\reading_cards.py" init-manifest --input "<papers.json 路径>" --cards-dir "<cards 目录>" --scaffold --json
+  python -I -B "<PLUGIN_ROOT>\tools\reading_cards.py" init-manifest --input "<papers.json 路径>" --cards-dir "<cards 目录>" --scaffold --json
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   ```
 - 按本次纳入清单为每篇论文生成/补全结构化精读卡片（推荐 **1–2 KB**，上限校验默认 6144 字节），卡片采用 `- <key>: <value>` 元数据行，固定包含 `reading_cards.py` 强制校验的 **11 个必填字段**（同时覆盖 6 项核心科研信息）：
@@ -26,12 +26,12 @@
 ### 1.2 第二段：用 `audit` 强校验并用 `matrix` 生成矩阵后汇总成文
 - **抽卡后强制运行 `audit`**：校验 `_manifest.json` 登记卡片 1:1 存在、11 个必填字段非空非占位符、卡片 `paper_id` 一致及分组篇数之和等于总篇数（工具严格只按 `_manifest.json` 登记路径读取，**严禁按 `cards/*.md` 通配符扫描读取**）：
   ```powershell
-  & 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\reading_cards.py" audit --manifest "<cards/_manifest.json 路径>" --json
+  python -I -B "<PLUGIN_ROOT>\tools\reading_cards.py" audit --manifest "<cards/_manifest.json 路径>" --json
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   ```
 - **汇总前运行 `matrix` 自动出表**：`matrix` 会先执行严格 `audit` 门禁（不通过则拒绝出表），再输出干净的 Markdown 文献对比矩阵与防公式注入 CSV：
   ```powershell
-  & 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\reading_cards.py" matrix --manifest "<cards/_manifest.json 路径>" --out-md "<cards/matrix.md>" --out-csv "<cards/matrix.csv>" --json
+  python -I -B "<PLUGIN_ROOT>\tools\reading_cards.py" matrix --manifest "<cards/_manifest.json 路径>" --out-md "<cards/matrix.md>" --out-csv "<cards/matrix.csv>" --json
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   ```
 - 综合撰写综述或选题简报时，汇总阶段主会话**仅基于 `matrix` 产物与本次纳入清单精确读取卡片路径**，核对实际读取卡片数与本次纳入篇数 **1:1 匹配**；仅在核对个别关键争议数值时才定向回读单篇 `full.md` 局部片段；

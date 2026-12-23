@@ -1,11 +1,11 @@
 ---
 name: ego-zotero-connector
-description: "通过本机 ego lite 与 Zotero Connector（D:\\ego-skills\\ego-zotero-connector）将论文题录与 PDF 写入运行中的本地 Zotero 10 Desktop，支持预检、查重、编程式调用与缺失 PDF 的同页兜底核验。"
+description: "通过本机 ego lite 与 Zotero Connector（<EGO_SKILLS_DIR>/ego-zotero-connector）将论文题录与 PDF 写入运行中的本地 Zotero 10 Desktop，支持预检、查重、编程式调用与缺失 PDF 的同页兜底核验。"
 ---
 
 # Zotero 10 本地入库与核验（`ego-zotero-connector`）
 
-本技能绑定本机隔离路径：`D:\ego-skills\ego-zotero-connector`（MIT 许可，锁定上游提交 `fad9008eaa16730c577956d5981c9166ca30dcdb`），包含核心模块 `scripts/connector.mjs` 与 PDF 核验脚本 `scripts/inspect_pdf.py`（配备独立虚拟环境 `D:\ego-skills\ego-zotero-connector\.venv\Scripts\python.exe`）。
+本技能绑定本机隔离路径：`<EGO_SKILLS_DIR>\ego-zotero-connector`（`<EGO_SKILLS_DIR>` 由 `$env:ARS_EGO_SKILLS_DIR` 指定，未设置时 Windows 约定为 `D:\ego-skills`；MIT 许可，锁定上游提交 `fad9008eaa16730c577956d5981c9166ca30dcdb`），包含核心模块 `scripts/connector.mjs` 与 PDF 核验脚本 `scripts/inspect_pdf.py`（配备独立虚拟环境 `<EGO_SKILLS_DIR>\ego-zotero-connector\.venv\Scripts\python.exe`）。
 
 ## 绝对本地边界（严禁云端回退）
 
@@ -25,17 +25,17 @@ description: "通过本机 ego lite 与 Zotero Connector（D:\\ego-skills\\ego-z
 
 ## 编程式保存、批量实操与「仅元数据 / 缺 PDF」兜底规程
 
-1. **编程式调用**：复用同一 `TaskSpace` 打开论文页面与 Zotero Connector 扩展 Options 页，导入 `file:///D:/ego-skills/ego-zotero-connector/scripts/connector.mjs`，先执行 `inspect` 与 `assessConnectorReadiness(...)`，确认 `ready === true` 后再单次调用 `save`（详见参考文档）。
+1. **编程式调用**：复用同一 `TaskSpace` 打开论文页面与 Zotero Connector 扩展 Options 页，按 `pathToFileURL(path.join(EGO_SKILLS_DIR, 'ego-zotero-connector', 'scripts', 'connector.mjs')).href` 导入 `connector.mjs`，先执行 `inspect` 与 `assessConnectorReadiness(...)`，确认 `ready === true` 后再单次调用 `save`（详见参考文档）。
 2. **多篇核心文献批量入库守则**：
    - **按出版社先探后批**：每个出版社路由（如 MDPI、Springer/Nature、ScienceDirect）必须先单篇写入并通过 `zotero-cli` + `inspect_pdf.py` 核实题录与 PDF 落盘，再串行推进同出版社其余篇目；
    - **付费墙与冷却控制**：对 Elsevier（ScienceDirect）等易触发验证的出版社，连续保存之间强制保留 `>= 20` 秒冷却；页面检测到人机验证或登录墙时立即调用 `task.handOff()` 暂停移交用户处理，绝不尝试绕过。
 3. **缺 PDF / 仅元数据保存的兜底规则**：
    - 若 Connector 仅创建了元数据父条目而未抓下可用 PDF（例如当前机构未订阅该刊页、页面仅显示 `Purchase PDF`），**必须保留既有父条目（`parentKey`），严禁重复创建第二个父条目**。
-   - 若当前页面可读全文，则保持在**当前已打开的同一文章页面**内交由 `ego-literature-download` 直接下载 PDF（保留现有机构登录态，不另开新 `TaskSpace`）；若此前下载阶段已在 `D:\ego-skills\downloads\` 存有该文 PDF，可直接对该本地 PDF 运行 `inspect_pdf.py` 核验。
+   - 若当前页面可读全文，则保持在**当前已打开的同一文章页面**内交由 `ego-literature-download` 直接下载 PDF（保留现有机构登录态，不另开新 `TaskSpace`）；若此前下载阶段已在 `<EGO_SKILLS_DIR>\downloads\` 存有该文 PDF，可直接对该本地 PDF 运行 `inspect_pdf.py` 核验。
    - 核验命令（使用隔离环境校验结构与身份）：
 
 ```powershell
-& 'D:\ego-skills\ego-zotero-connector\.venv\Scripts\python.exe' -X utf8 'D:\ego-skills\ego-zotero-connector\scripts\inspect_pdf.py' 'D:\ego-skills\downloads\paper.pdf' --title "Expected Paper Title" --doi '10.xxxx/example'
+& "<EGO_SKILLS_DIR>\ego-zotero-connector\.venv\Scripts\python.exe" -X utf8 "<EGO_SKILLS_DIR>\ego-zotero-connector\scripts\inspect_pdf.py" '<pdf_path>' --title "Expected Paper Title" --doi '10.xxxx/example'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 

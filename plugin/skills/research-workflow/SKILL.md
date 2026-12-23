@@ -11,8 +11,8 @@ description: "M1+M2+M3 学术科研工作流统一单能力路由入口：按需
 
 | 阶段 | 用户需求 | 路由目标 | 调用方式 / 边界说明 |
 | --- | --- | --- | --- |
-| M1 | 按主题、关键词、年份检索学术文献 | `paper-search-cli` | 调用 `C:\Users\Administrator\.local\bin\paper-search.exe` 多源检索并整理候选 DOI/标题 |
-| M1 | 下载闭源或机构权限论文 PDF | `ego-literature-download` | 使用 `ego-browser` 驱动 `D:\ego-skills\lit-fetch.mjs` 并经 `verify_pdf.py` 双字段验真 |
+| M1 | 按主题、关键词、年份检索学术文献 | `paper-search-cli` | 调用本机 `paper-search` CLI（`PATH` 或 `~/.local/bin/paper-search`）多源检索并整理候选 DOI/标题 |
+| M1 | 下载闭源或机构权限论文 PDF | `ego-literature-download` | 使用 `ego-browser` 驱动 `<EGO_SKILLS_DIR>\lit-fetch.mjs` 并经 `verify_pdf.py` 双字段验真 |
 | M1 | 将已验真本地 PDF 解析为 Markdown | `tools/mineru_cloud.py` | 经用户明确确认后调用已安装插件根目录 `<PLUGIN_ROOT>\tools\mineru_cloud.py` 输出 `full.md` |
 | M1 | 查询本地 Zotero 10 题录、笔记、正文或附件路径 | `zotero-cli` | 严格在 `$env:ZOTERO_LOCAL = 'true'` 下执行只读子命令 |
 | M1 | 将论文题录与 PDF 写入本地 Zotero 10 Desktop | `ego-zotero-connector` | 通过 `ego lite` 内置 Zotero Connector 写入 `http://127.0.0.1:23119` |
@@ -23,15 +23,16 @@ description: "M1+M2+M3 学术科研工作流统一单能力路由入口：按需
 | M3 | 期刊范文分轨立标、去 AI 味/反防御双轨改写、科研制图做减法与改稿 1:1 保真硬检 | `sci-writing-craft` + `tools/writing_style_check.py` | 支持工作区规范自举、1份投稿指南+1至3篇范文立标、看图倒序成文、双轨洗稿（`audit` 硬错误清零 + `compare` 5 类纯正文引文与数值保真）及投稿前主附文/Excel/双盲巡检 |
 | M2/M3 | 同行评审模拟、复审与显式授权异构交叉审稿 | `ars-paper-reviewer` | 白名单 6 种模式（含默认关闭的 `cross-review`：仅适用于作者自研未投稿稿件且须单次显式同意调用 AGY 异构模型或本机 Codex CLI——须如实告知 Codex 会将待审内容发往 OpenAI 云端推理；帮期刊审稿的第三方双盲保密稿件无论是否脱敏，一律严禁外发至外部模型；禁用上游 `calibration`） |
 
-> `<PLUGIN_ROOT>` 指当前已安装插件的根目录（通常为 `C:\Users\Administrator\.gemini\config\plugins\academic-research-suite`，也可由当前 `SKILL.md` 所在路径向上两级解析；在源码仓开发测试时对应 `plugin` 目录）。
+> `<PLUGIN_ROOT>` 指当前已安装插件的根目录（Windows 默认 `$env:USERPROFILE\.gemini\config\plugins\academic-research-suite`，macOS/Linux 默认 `~/.gemini/config/plugins/academic-research-suite`，也可由当前 `SKILL.md` 所在路径向上两级解析；在源码仓开发测试时对应 `plugin` 目录）。`<EGO_SKILLS_DIR>` 由 `$env:ARS_EGO_SKILLS_DIR` 指定（未设置时 Windows 约定为 `D:\ego-skills`）。下文 `python` 均指 Python 3.12+ 解释器（若 `PATH` 中 `python` 非 3.12，可替换为 `py -3.12` 或本机 Python 3.12 绝对路径）。
 
 ## M1 硬门禁与数据交接红线（必须严格执行）
 
 ### 1. 下载 -> MinerU 解析交接门禁
-- **第一前置条件与独立双字段复核**：仅允许批汇总结果 `file_status == "success"` 的条目进入复核；由于 `D:\ego-skills\ego-literature-download\scripts\verify_pdf.py` 内部采用 `any(matches)` 判定 `matched` 且 `lit-fetch.mjs` 结果 JSON 仅暴露 `title_match`、未暴露 `doi_match`，`file_status == "success"` 可能在 `title_match == true` 而 `doi_match == false` 时出现。因此传入 `tools/mineru_cloud.py` 前，**必须在保留 `D:\ego-skills` 严格只读（不修改其中任何文件）的前提下**，直接运行以下命令并复用其只读输出：
+- **第一前置条件与独立双字段复核**：仅允许批汇总结果 `file_status == "success"` 的条目进入复核；由于 `<EGO_SKILLS_DIR>\ego-literature-download\scripts\verify_pdf.py` 内部采用 `any(matches)` 判定 `matched` 且 `lit-fetch.mjs` 结果 JSON 仅暴露 `title_match`、未暴露 `doi_match`，`file_status == "success"` 可能在 `title_match == true` 而 `doi_match == false` 时出现。因此传入 `tools/mineru_cloud.py` 前，**必须在保留 `<EGO_SKILLS_DIR>` 严格只读（不修改其中任何文件）的前提下**，直接运行以下命令并复用其只读输出：
 
 ```powershell
-& 'D:\ego-skills\.venv\Scripts\python.exe' -I -B 'D:\ego-skills\ego-literature-download\scripts\verify_pdf.py' '<pdf_path>' --doi '<doi>' --title '<full_title>'
+# Windows（macOS/Linux 将 .venv\Scripts\python.exe 替换为 .venv/bin/python）
+& "<EGO_SKILLS_DIR>\.venv\Scripts\python.exe" -I -B "<EGO_SKILLS_DIR>\ego-literature-download\scripts\verify_pdf.py" '<pdf_path>' --doi '<doi>' --title '<full_title>'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
@@ -52,7 +53,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```powershell
 # 未配置时先按 README「MinerU 云端解析配置」通过剪贴板（Get-Clipboard）一次性写入用户环境变量；当前会话已有值时自动跳过
 if (-not $env:MINERU_API_TOKEN) { Set-Item Env:MINERU_API_TOKEN ([Environment]::GetEnvironmentVariable('MINERU_API_TOKEN', 'User')) }
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\mineru_cloud.py" 'D:\ego-skills\downloads\sample.pdf' -o 'D:\ars-outputs\mineru' --ocr --json
+python -I -B "<PLUGIN_ROOT>\tools\mineru_cloud.py" '<pdf_path>' -o '<output_dir>' --ocr --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
@@ -67,7 +68,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 1. **运行前全闭包强核验**：每次进入任一 `ars-*` 技能前，必须先执行：
 ```powershell
-& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\upstream_ars_verify.py" --skill <ars-slug> --json
+python -I -B "<PLUGIN_ROOT>\tools\upstream_ars_verify.py" --skill <ars-slug> --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
    - 仅允许只读打开 `readable_files` 返回的绝对路径文件作为方法论/评审标准参考；返回非零时立即停止并将 `remediation` 转告用户；严禁相对当前工作目录拼接 `.upstream/`。
@@ -90,6 +91,6 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 ## Orca 科研机器人（`antigravity` 底座）协同边界
 
-- 当本插件由 Orca 持久化科研机器人（`--agent antigravity`）调用时，可直接复用全部 M1/M2/M3 技能与工具；机器人日常仅在用户指定的科研工作区执行任务，严禁修改插件源码仓或 `D:\ego-skills`。
+- 当本插件由 Orca 持久化科研机器人（`--agent antigravity`）调用时，可直接复用全部 M1/M2/M3 技能与工具；机器人日常仅在用户指定的科研工作区执行任务，严禁修改插件源码仓或 `<EGO_SKILLS_DIR>`。
 - 文献检索、摘要初筛、读卡片与生成矩阵、起草正文与离线引文核验可在单阶段内连续推进；**校园网闭源 PDF 下载、MinerU 云端上传、写入 Zotero 正式分类、开启 `--online` 联网引文核验与 `cross-review` 异构交叉审稿**，仍须在关键路口停下等待用户确认。
 - **继续禁用项**：四阶段全自动无人值守串联（`academic-pipeline`）在 M3 仍**继续禁用**。

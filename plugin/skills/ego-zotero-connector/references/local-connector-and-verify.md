@@ -1,15 +1,22 @@
 # 编程式 Connector 调用与本地 PDF 核验细节
 
-## 1. 核心编程式接口（`D:\ego-skills\ego-zotero-connector\scripts\connector.mjs`）
+## 1. 核心编程式接口（`<EGO_SKILLS_DIR>\ego-zotero-connector\scripts\connector.mjs`）
 
-在 `ego-browser` 回合中以绝对文件 URL 导入：
+> `<EGO_SKILLS_DIR>` 由 `$env:ARS_EGO_SKILLS_DIR` 指定（未设置时 Windows 约定为 `D:\ego-skills`）。
+
+在 `ego-browser` 回合中动态拼接文件 URL 导入：
 
 ```js
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+const egoDir = process.env.ARS_EGO_SKILLS_DIR || (process.platform === 'win32' ? 'D:\\ego-skills' : path.join(process.env.HOME || '', 'ego-skills'));
+const okAbs = process.platform === 'win32' ? /^[A-Za-z]:[\\/]/.test(egoDir) : path.isAbsolute(egoDir);
+if (!okAbs) throw new Error('ARS_EGO_SKILLS_DIR must be a drive-letter/root absolute path');
 const {
   assessConnectorReadiness,
   connectorAction,
   diffCreatedItemKeys,
-} = await import('file:///D:/ego-skills/ego-zotero-connector/scripts/connector.mjs');
+} = await import(pathToFileURL(path.join(egoDir, 'ego-zotero-connector', 'scripts', 'connector.mjs')).href);
 ```
 
 ### 导出函数与操作枚举
@@ -38,10 +45,10 @@ const {
 
 ## 3. 本地 PDF 深度核验（`scripts/inspect_pdf.py`）
 
-由独立虚拟环境 `D:\ego-skills\ego-zotero-connector\.venv\Scripts\python.exe` 执行（内置 `pypdf`；若使用 `--render` 输出首帧 PNG 供视觉检查，还需虚拟环境已安装 `pymupdf`）：
+由独立虚拟环境 `<EGO_SKILLS_DIR>\ego-zotero-connector\.venv\Scripts\python.exe`（macOS/Linux 为 `<EGO_SKILLS_DIR>/ego-zotero-connector/.venv/bin/python`）执行（内置 `pypdf`；若使用 `--render` 输出首帧 PNG 供视觉检查，还需虚拟环境已安装 `pymupdf`）：
 
 ```powershell
-& 'D:\ego-skills\ego-zotero-connector\.venv\Scripts\python.exe' -X utf8 'D:\ego-skills\ego-zotero-connector\scripts\inspect_pdf.py' 'D:\ego-skills\downloads\paper.pdf' --title "Expected Title" --doi '10.xxxx/example' --out 'D:\ars-outputs\inspect\check.json'
+& "<EGO_SKILLS_DIR>\ego-zotero-connector\.venv\Scripts\python.exe" -X utf8 "<EGO_SKILLS_DIR>\ego-zotero-connector\scripts\inspect_pdf.py" '<pdf_path>' --title "Expected Title" --doi '10.xxxx/example' --out '<out_json>'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 

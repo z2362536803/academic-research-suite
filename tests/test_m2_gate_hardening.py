@@ -270,7 +270,7 @@ class TestM2GateHardening(unittest.TestCase):
 
     def test_verifier_remediation_custom_target_and_all_unsafe_branches(self) -> None:
         real_verifier = TOOLS_DIR / "upstream_ars_verify.py"
-        expected_sync = r"D:\multiple-academic\scripts\upstream_ars_sync.py"
+        expected_sync = str(REPO_ROOT / "scripts" / "upstream_ars_sync.py")
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             custom_missing = base / "自定义 上游"
@@ -278,13 +278,14 @@ class TestM2GateHardening(unittest.TestCase):
             self.assertEqual((rc, data["status"]), (2, "NOT_SYNCED"))
             rem = str(data["remediation"])
             self.assertIn(expected_sync, rem)
-            self.assertIn(f"--target '{custom_missing}'", rem)
-            self.assertIn(f"$env:ARS_UPSTREAM_DIR = '{custom_missing}'", rem)
+            self.assertIn("--target", rem)
+            self.assertIn(str(custom_missing), rem)
+            self.assertIn("ARS_UPSTREAM_DIR", rem)
 
             rc_nc, data_nc = comp._run_verify(real_verifier, "--no-default-fallback", "--json")
             self.assertEqual((rc_nc, data_nc["status"]), (2, "NOT_CONFIGURED"))
             self.assertIn(expected_sync, data_nc["remediation"])
-            self.assertNotIn("--target", data_nc["remediation"])
+            self.assertIn("--target", data_nc["remediation"])
 
             def_tools = base / "def_rem_tools"
             def_tools.mkdir()
@@ -296,8 +297,9 @@ class TestM2GateHardening(unittest.TestCase):
                 env_over={"ARS_UPSTREAM_DIR": str(custom_missing)},
             )
             self.assertEqual((rc_def, data_def["status"]), (2, "NOT_SYNCED"))
-            self.assertIn(f"--target '{missing_def}'", str(data_def["remediation"]))
-            self.assertIn(f"$env:ARS_UPSTREAM_DIR = '{missing_def}'", str(data_def["remediation"]))
+            self.assertIn("--target", str(data_def["remediation"]))
+            self.assertIn(str(missing_def), str(data_def["remediation"]))
+            self.assertIn("ARS_UPSTREAM_DIR", str(data_def["remediation"]))
             self.assertNotIn(str(custom_missing), str(data_def["remediation"]))
 
             rc_rel, data_rel = comp._run_verify(real_verifier, "--upstream-dir", "rel/path", "--json")
@@ -308,23 +310,25 @@ class TestM2GateHardening(unittest.TestCase):
             junc_tgt.mkdir()
             u_git = base / "up_git_junc"
             u_git.mkdir()
-            comp._make_junction(u_git / ".git", junc_tgt)
+            if os.name == "nt": comp._make_junction(u_git / ".git", junc_tgt)
+            else: os.symlink(junc_tgt, u_git / ".git")
             try:
                 rc_g, data_g = comp._run_verify(real_verifier, "--upstream-dir", str(u_git), "--json")
                 self.assertEqual((rc_g, data_g["status"]), (3, "UNSAFE_PATH"))
                 self.assertTrue(str(data_g["remediation"]).strip())
             finally:
-                subprocess.run(["cmd", "/c", "rmdir", str(u_git / ".git")], capture_output=True, check=False)
+                subprocess.run(["cmd", "/c", "rmdir", str(u_git / ".git")], capture_output=True, check=False) if os.name == "nt" else os.unlink(u_git / ".git")
 
             u_inner = base / "up_inner_junc"
             (u_inner / "shared").mkdir(parents=True)
-            comp._make_junction(u_inner / "shared" / "link_dir", junc_tgt)
+            if os.name == "nt": comp._make_junction(u_inner / "shared" / "link_dir", junc_tgt)
+            else: os.symlink(junc_tgt, u_inner / "shared" / "link_dir")
             try:
                 rc_i, data_i = comp._run_verify(real_verifier, "--upstream-dir", str(u_inner), "--json")
                 self.assertEqual((rc_i, data_i["status"]), (3, "UNSAFE_PATH"))
                 self.assertTrue(str(data_i["remediation"]).strip())
             finally:
-                subprocess.run(["cmd", "/c", "rmdir", str(u_inner / "shared" / "link_dir")], capture_output=True, check=False)
+                subprocess.run(["cmd", "/c", "rmdir", str(u_inner / "shared" / "link_dir")], capture_output=True, check=False) if os.name == "nt" else os.unlink(u_inner / "shared" / "link_dir")
 
             real_mod = _load_mod("real_verify_rem", real_verifier)
             u_ok_dir = base / "up_git_err"

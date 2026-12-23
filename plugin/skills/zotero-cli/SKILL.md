@@ -1,11 +1,11 @@
 ---
 name: zotero-cli
-description: "调用本地 zotero-cli.exe 对运行中的 Zotero 10 Desktop 执行本地只读检索、元数据获取、笔记查看、PDF 分页读取与附件磁盘路径查询；强制要求 ZOTERO_LOCAL=true、禁止云端回退与 AGPL 插件调用。"
+description: "调用本地 zotero-cli 对运行中的 Zotero 10 Desktop 执行本地只读检索、元数据获取、笔记查看、PDF 分页读取与附件磁盘路径查询；强制要求 ZOTERO_LOCAL=true、禁止云端回退与 AGPL 插件调用。"
 ---
 
 # Zotero 本地只读访问（`zotero-cli`）
 
-本技能绑定本机 CLI：`C:\Users\Administrator\.local\bin\zotero-cli.exe`（仅使用 MIT 许可的**本地只读**子命令）。
+本技能绑定本机 `zotero-cli`（仅使用 MIT 许可的**本地只读**子命令；优先从 `PATH` 或 `$env:ARS_ZOTERO_CLI` 调用，默认回退 `"$env:USERPROFILE\.local\bin\zotero-cli.exe"` / `~/.local/bin/zotero-cli`）。
 
 ## 强制隔离前提（每条命令必守）
 
@@ -26,18 +26,23 @@ description: "调用本地 zotero-cli.exe 对运行中的 Zotero 10 Desktop 执�
 
 ## PowerShell 5.1 只读命令示例
 
-> 注意：每组命令均必须显式设置 `$env:ZOTERO_LOCAL = 'true'` 并避开云端变量；遵循 PowerShell 5.1 规范，使用 `;` 分隔语句并检查 `$LASTEXITCODE`。
+> 注意：每组命令均必须显式设置 `$env:ZOTERO_LOCAL = 'true'` 并避开云端变量；遵循 PowerShell 5.1 规范，使用 `;` 分隔语句并检查 `$LASTEXITCODE`。为避免在 Windows 上误命中 `.bat`/`.cmd` 或工作目录同名文件，先按以下方式校验并解析绝对路径 `$zotCli`（macOS/Linux 使用 `zotero-cli` 绝对路径）：
+> ```powershell
+> $zotCli = if ($env:ARS_ZOTERO_CLI) { $env:ARS_ZOTERO_CLI } else { (Get-Command 'zotero-cli.exe' -CommandType Application -ErrorAction SilentlyContinue).Source }
+> if (-not $zotCli) { $zotCli = Join-Path $env:USERPROFILE '.local\bin\zotero-cli.exe' }
+> if (-not (($zotCli -match '^[A-Za-z]:[\\/]') -and $zotCli.EndsWith('.exe', [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $zotCli -PathType Leaf))) { throw "Invalid zotero-cli.exe path: $zotCli" }
+> ```
 
 ### 1. 查重检索与分类浏览
 
 ```powershell
 $env:ZOTERO_LOCAL = 'true'
 $env:ZOTERO_API_KEY = $null
-& 'C:\Users\Administrator\.local\bin\zotero-cli.exe' search --json --mode items --limit 20 --detail summary "physics-informed neural network"
+& $zotCli search --json --mode items --limit 20 --detail summary "physics-informed neural network"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $env:ZOTERO_LOCAL = 'true'
-& 'C:\Users\Administrator\.local\bin\zotero-cli.exe' get --json collections
+& $zotCli get --json collections
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
@@ -46,15 +51,15 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```powershell
 $env:ZOTERO_LOCAL = 'true'
 $env:ZOTERO_API_KEY = $null
-& 'C:\Users\Administrator\.local\bin\zotero-cli.exe' get --json metadata ITEM_KEY
+& $zotCli get --json metadata ITEM_KEY
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $env:ZOTERO_LOCAL = 'true'
-& 'C:\Users\Administrator\.local\bin\zotero-cli.exe' get --json children ITEM_KEY
+& $zotCli get --json children ITEM_KEY
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $env:ZOTERO_LOCAL = 'true'
-& 'C:\Users\Administrator\.local\bin\zotero-cli.exe' get --json collection-items COLLECTION_KEY --limit 20
+& $zotCli get --json collection-items COLLECTION_KEY --limit 20
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
@@ -63,19 +68,19 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```powershell
 $env:ZOTERO_LOCAL = 'true'
 $env:ZOTERO_API_KEY = $null
-& 'C:\Users\Administrator\.local\bin\zotero-cli.exe' notes --json list --item-key ITEM_KEY
+& $zotCli notes --json list --item-key ITEM_KEY
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $env:ZOTERO_LOCAL = 'true'
-& 'C:\Users\Administrator\.local\bin\zotero-cli.exe' read --json --start-page 1 --end-page 3 ATTACHMENT_OR_ITEM_KEY
+& $zotCli read --json --start-page 1 --end-page 3 ATTACHMENT_OR_ITEM_KEY
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $env:ZOTERO_LOCAL = 'true'
-& 'C:\Users\Administrator\.local\bin\zotero-cli.exe' read --json --find "ablation" ATTACHMENT_OR_ITEM_KEY
+& $zotCli read --json --find "ablation" ATTACHMENT_OR_ITEM_KEY
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $env:ZOTERO_LOCAL = 'true'
-& 'C:\Users\Administrator\.local\bin\zotero-cli.exe' path --json ATTACHMENT_KEY
+& $zotCli path --json ATTACHMENT_KEY
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 

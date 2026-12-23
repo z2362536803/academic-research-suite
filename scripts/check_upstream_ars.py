@@ -9,7 +9,7 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _DEFAULT_REPO_ROOT = os.path.dirname(_SCRIPT_DIR)
 _DEFAULT_PLUGIN_DIR = os.path.join(_DEFAULT_REPO_ROOT, "plugin")
 
-PINNED_LOCK_SHA256 = "9ec5114abf6a39cd9bc6a73a9706e5984d6c858fb01f6651a87b10b755ac2036"
+PINNED_LOCK_SHA256 = "bd3a5aeddf0ee1c7d4070f8f352bce0a5f8ea7209f55df5e93830bdce5d57c57"
 MANIFEST_CONSTS = frozenset({"SCHEMA_VERSION", "UPSTREAM_META", "STORAGE_META", "EXCLUDED_UPSTREAM_SKILLS", "COMPLIANCE_FILES", "SHARED_FILES", "BRIDGE_SKILLS", "CLOSURE_FILES"})
 _SAFE_ANN_NAMES = frozenset({"dict", "tuple", "list", "str", "int", "bool", "object"})
 COMMIT_SHA_RE, SHA256_RE = re.compile(r"^[0-9a-f]{40}$"), re.compile(r"^[0-9a-f]{64}$")

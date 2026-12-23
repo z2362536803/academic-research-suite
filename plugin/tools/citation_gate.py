@@ -6,7 +6,7 @@ import argparse, http.client, importlib.util, json, math, os, re, subprocess, sy
 
 sys.dont_write_bytecode = True
 
-DEFAULT_ZOTERO_CLI = r"C:\Users\Administrator\.local\bin\zotero-cli.exe"
+DEFAULT_ZOTERO_CLI = os.path.join(os.path.expanduser("~"), ".local", "bin", "zotero-cli.exe" if os.name == "nt" else "zotero-cli")
 DEFAULT_CROSSREF_BASE, DEFAULT_OPENALEX_BASE = "https://api.crossref.org", "https://api.openalex.org"
 DEFAULT_TIMEOUT, MAX_TIMEOUT, MAX_RESPONSE_BYTES = 15.0, 120.0, 4 * 1024 * 1024
 VERIFIED_LOCAL, VERIFIED_ONLINE, MISMATCH = "VERIFIED_LOCAL", "VERIFIED_ONLINE", "MISMATCH"
@@ -15,12 +15,9 @@ UNVERIFIED_OFFLINE, UNVERIFIED_OR_HALLUCINATED = "UNVERIFIED_OFFLINE", "UNVERIFI
 
 def _load_sibling(name: str):
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{name}.py")
-    if (ex := sys.modules.get(name)) is not None and os.path.normcase(os.path.abspath(getattr(ex, "__file__", "") or "")) == os.path.normcase(path):
-        return ex
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None: raise ImportError(f"Cannot load sibling module {name}.py")
-    mod = importlib.util.module_from_spec(spec); sys.modules[name] = mod; spec.loader.exec_module(mod)
-    return mod
+    if (ex := sys.modules.get(name)) is not None and os.path.normcase(os.path.abspath(getattr(ex, "__file__", "") or "")) == os.path.normcase(path): return ex
+    if (spec := importlib.util.spec_from_file_location(name, path)) is None or spec.loader is None: raise ImportError(f"Cannot load {name}.py")
+    mod = importlib.util.module_from_spec(spec); sys.modules[name] = mod; spec.loader.exec_module(mod); return mod
 
 _ext, _inputs, _archive = _load_sibling("citation_extract"), _load_sibling("mineru_inputs"), _load_sibling("mineru_archive")
 
@@ -32,8 +29,7 @@ def _reconfigure_stream(stream: object) -> None:
         try: reconf(errors="backslashreplace")
         except (OSError, ValueError): pass
 
-def _norm_real(path: str) -> str:
-    return os.path.normcase(os.path.realpath(os.path.abspath(path)))
+def _norm_real(path: str) -> str: return os.path.normcase(os.path.realpath(os.path.abspath(path)))
 
 def _check_no_reparse(path: str, label: str) -> bool:
     try: return _archive.check_ancestors_no_reparse(path)
@@ -118,17 +114,26 @@ def _match_records(cit: dict[str, object], records: list[dict[str, object]]) -> 
         if best_pair is not None: return best_pair
     return None, None
 
+def _is_trusted_exec(path: str) -> bool:
+    if not path or "\x00" in path or path.startswith(("\\\\", "//")): return False
+    if os.name == "nt":
+        drv, tail = os.path.splitdrive(path)
+        if not (len(drv) == 2 and drv[0].isascii() and drv[0].isalpha() and drv[1] == ":" and tail and tail[0] in "\\/" and path.lower().endswith(".exe")): return False
+        try:
+            if not _archive.check_ancestors_no_reparse(path): return False
+        except _archive.ArchiveError: return False
+    elif not path.startswith("/"): return False
+    return os.path.isfile(path) and (os.name == "nt" or os.access(path, os.X_OK))
+
+
 def _query_zotero_local(cit: dict[str, object], zotero_cli: str, timeout: float) -> tuple[bool, list[dict[str, object]]]:
-    if os.name == "nt" and not zotero_cli.lower().endswith(".exe"): return False, []
-    try:
-        if not _archive.check_ancestors_no_reparse(zotero_cli) or not os.path.isfile(zotero_cli): return False, []
-    except _archive.ArchiveError: return False, []
+    if not _is_trusted_exec(zotero_cli): return False, []
     queries = [q for q in (cit.get("doi"), _ext.clean_query_title(cit.get("title"))) if q] or ([f"arXiv:{cit['arxiv']}"] if cit.get("arxiv") else [])
     if not queries: return True, []
-    env = {k: v for k, v in os.environ.items() if k.upper() not in ("ZOTERO_API_KEY", "ZOTERO_LIBRARY_ID", "ZOTERO_LIBRARY_TYPE")}
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ("ZOTERO_API_KEY", "ZOTERO_LIBRARY_ID", "ZOTERO_LIBRARY_TYPE", "MINERU_API_TOKEN")}
     env["ZOTERO_LOCAL"] = "true"
     for query in queries:
-        cmd = [zotero_cli, "search", "--json", "--mode", "items", "--qmode", "everything", "--limit", "5", "--detail", "summary", "--", str(query)]
+        cmd = [os.path.abspath(zotero_cli), "search", "--json", "--mode", "items", "--qmode", "everything", "--limit", "5", "--detail", "summary", "--", str(query)]
         try:
             proc = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)
             data = json.loads(proc.stdout or "{}") if proc.returncode == 0 else None
@@ -212,6 +217,20 @@ def _query_online_provider(
     return rec, cmp_res, None
 
 
+def _resolve_zotero_cli(zotero_cli: str | None) -> str:
+    if zotero_cli is not None: return zotero_cli
+    if env_cli := os.environ.get("ARS_ZOTERO_CLI", "").strip(): return env_cli
+    bin_name = "zotero-cli.exe" if os.name == "nt" else "zotero-cli"
+    for raw_d in (p.strip().strip('"') for p in os.environ.get("PATH", "").split(os.pathsep)):
+        if not raw_d or raw_d in (".", "..") or "\x00" in raw_d or raw_d.startswith(("\\\\", "//")): continue
+        if os.name == "nt":
+            drv, tail = os.path.splitdrive(raw_d)
+            if not (len(drv) == 2 and drv[0].isascii() and drv[0].isalpha() and drv[1] == ":" and tail and tail[0] in "\\/"): continue
+        elif not raw_d.startswith("/"): continue
+        if _is_trusted_exec(cand := os.path.join(raw_d, bin_name)): return os.path.abspath(cand)
+    return DEFAULT_ZOTERO_CLI
+
+
 def verify_manuscript(
     input_path: str, *, cards_manifest: str | None = None, local_index: str | None = None,
     zotero_cli: str | None = None, skip_zotero: bool = False, online: bool = False,
@@ -221,13 +240,17 @@ def verify_manuscript(
 ) -> dict[str, object]:
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not math.isfinite(timeout) or not (0 < timeout <= MAX_TIMEOUT):
         raise GateInputError(f"Invalid --timeout (must be finite and 0 < timeout <= {int(MAX_TIMEOUT)})")
-    zot_bin = zotero_cli or DEFAULT_ZOTERO_CLI
-    if os.name == "nt" and not zot_bin.lower().endswith(".exe"):
-        raise GateInputError(f"Unsafe --zotero-cli on Windows (must end with .exe): {zot_bin}")
-    if zot_bin.startswith(("\\\\", "//")) or os.path.abspath(zot_bin).startswith(("\\\\", "//")):
-        raise GateInputError(f"Unsafe UNC --zotero-cli path rejected: {zot_bin}")
     abs_in = _check_safe_file(input_path, "input manuscript", exts=(".md", ".tex", ".bib"))
-    protected = {_norm_real(abs_in), _norm_real(zot_bin)}
+    protected = {_norm_real(abs_in), _norm_real(DEFAULT_ZOTERO_CLI)}
+    zot_bin = ""
+    if not skip_zotero:
+        zot_bin = _resolve_zotero_cli(zotero_cli)
+        if not zot_bin.strip() or "\x00" in zot_bin or zot_bin.startswith(("\\\\", "//")) or os.path.abspath(zot_bin).startswith(("\\\\", "//")) or (os.name == "nt" and not zot_bin.lower().endswith(".exe")):
+            raise GateInputError(f"Unsafe --zotero-cli path rejected: {zot_bin}")
+        protected.add(_norm_real(zot_bin))
+    elif zotero_cli is not None:
+        if "\x00" in zotero_cli or zotero_cli.startswith(("\\\\", "//")): raise GateInputError(f"Unsafe --zotero-cli path rejected: {zotero_cli}")
+        protected.add(_norm_real(zotero_cli))
     local_records = _load_local_corpus(cards_manifest, local_index, protected)
     abs_out = _validate_out_path(out_path, protected) if out_path else None
     try: citations = _ext.extract_from_file(abs_in)
@@ -296,15 +319,11 @@ def main(argv: list[str] | None = None) -> int:
     _reconfigure_stream(sys.stderr)
     p = argparse.ArgumentParser(description="Two-tier read-only citation verification gate.")
     for opts, kw in [
-        (("input_path",), {"help": "Path to .md, .tex, or .bib manuscript"}),
-        (("--cards-manifest",), {"default": None, "help": "Path to reading_cards _manifest.json"}),
-        (("--local-index",), {"default": None, "help": "Path to local JSON bibliography list"}),
-        (("--zotero-cli",), {"default": None, "help": "Override path to zotero-cli.exe"}),
-        (("--skip-zotero",), {"action": "store_true", "help": "Skip local Zotero 10 query"}),
-        (("--online",), {"action": "store_true", "help": "Enable Tier 2 Crossref/OpenAlex metadata verification"}),
-        (("--timeout",), {"type": float, "default": DEFAULT_TIMEOUT, "help": "Network/CLI timeout in seconds (<= 120)"}),
-        (("--out",), {"default": None, "help": "Optional Markdown report output path"}),
-        (("--json",), {"action": "store_true", "dest": "as_json", "help": "Emit ASCII-safe JSON to stdout"}),
+        (("input_path",), {"help": "Path to .md, .tex, or .bib manuscript"}), (("--cards-manifest",), {"default": None}),
+        (("--local-index",), {"default": None}), (("--zotero-cli",), {"default": None}),
+        (("--skip-zotero",), {"action": "store_true"}), (("--online",), {"action": "store_true"}),
+        (("--timeout",), {"type": float, "default": DEFAULT_TIMEOUT}), (("--out",), {"default": None}),
+        (("--json",), {"action": "store_true", "dest": "as_json"}),
     ]: p.add_argument(*opts, **kw)
     args = p.parse_args(argv)
     if not args.as_json: _reconfigure_stream(sys.stdout)
