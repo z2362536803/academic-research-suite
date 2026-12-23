@@ -1,6 +1,6 @@
 # `ars-academic-paper` 模式对照与合规署名说明
 
-本文件为 `Academic Research Suite`（M2）独立编写的 **MIT** 适配参考文档，**未复制上游** `CC-BY-NC 4.0` 原文或模板内容。
+本文件为 `Academic Research Suite`（M3）独立编写的 **MIT** 适配参考文档，**未复制上游** `CC-BY-NC 4.0` 原文或模板内容。
 
 ## 1. 模式白名单与禁用模式对照表
 
@@ -16,10 +16,11 @@
 | 允许 | `lit-review` | 基于用户已提供素材撰写相关工作/综述段落 |
 | 允许 | `format-convert` | 纯文本格式转换指南，不运行外部编译或转换脚本 |
 | 允许 | `disclosure` | 贡献声明、AI 使用披露与伦理声明草拟 |
-| 允许 | `citation-check-advisory` | 基于用户给定稿件**仅输出**引用问题清单与人工复核提示，严禁联网自动核查、**绝不在本模式内直接修改或重写稿件**或打复核通过标记；若用户确认需要修改稿件，必须显式切换至 `revision` 模式后再执行 |
-| 禁用 | `auto-citation-verification` | M2 全面禁用自动联网引文核验与 M3 双层引文核验闸门 |
+| 允许 | `citation-check-advisory` | 可调用 `<PLUGIN_ROOT>\tools\citation_gate.py` 执行只读引文审计：默认纯离线核查本地 Zotero 10（`ZOTERO_LOCAL=true`）与 `--cards-manifest`，仅在用户显式同意后才加 `--online` 查 Crossref/OpenAlex（仅发 DOI/标题元数据，绝不发正文段落）；**绝不在本模式内直接修改或重写稿件**，亦绝不给未核实条目打“已核验通过”标签；修改稿件须显式切换 `revision` 模式 |
+| 允许（显式交接） | 交接 `ars-paper-reviewer` (`cross-review`) | 自研稿件完成后，经用户显式确认可交接给 `ars-paper-reviewer` 的 `cross-review` 模式做受控异构交叉预审（严禁静默外发或外发第三方双盲保密稿件） |
+| 禁用 | `auto-citation-verification` | 严禁上游自动联网引文核验脚本及未经用户显式同意的 `--online` 联网检索 |
 | 禁用 | `auto-draft-rewrite-without-consent` | 严禁未经用户明确确认自动重写或直接覆盖手稿 |
-| 禁用 | `academic-pipeline` | M3 阶段全自动流水线在 M2 显式排除 |
+| 禁用 | `academic-pipeline` | 全自动无人值守 `academic-pipeline` 继续禁用 |
 | 禁用 | 上游脚本与跨模型传输 | 禁用 `ARS_CROSS_MODEL`、上游 Python 补丁/校验脚本及外部子代理自动派发 |
 
 ## 2. 上游只读参考文件清单

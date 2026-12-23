@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import argparse, ctypes, hashlib, importlib.util, json, os, subprocess, sys
 
+sys.dont_write_bytecode = True
+
 FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
 INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
 ERROR_FILE_NOT_FOUND = 2

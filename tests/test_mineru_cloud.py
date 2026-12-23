@@ -291,6 +291,7 @@ class TestMineruCloud(unittest.TestCase):
                 self.assertEqual(cloud.main([pdf, "-o", out]), 2)
             self.assertIn("MINERU_API_TOKEN", err_buf.getvalue())
             self.assertIn("SetEnvironmentVariable", err_buf.getvalue())
+            self.assertIn("Get-Clipboard", err_buf.getvalue())
             self.assertIn("JWT", err_buf.getvalue())
 
             with open(env_file, "w", encoding="utf-8") as fh:

@@ -42,6 +42,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 - `C:\Users\Administrator\Zotero`
 - `D:\ego-skills`（严格保护既有已跑通资产：`ego-literature-download`、`lit-fetch.mjs`、`lit-fetch.input.json`、`quota-ledger.json`、`.venv`、`downloads` 等；唯一经用户授权的受控子目录例外：`D:\ego-skills\ego-zotero-connector`）
 - `C:\Users\Administrator\.gemini\config\plugins\academic-research-suite`（真实部署目录：仅终审发布时显式 `--apply` / `--upgrade`，自动化测试严禁指向）
+- `C:\Users\Administrator\.gemini\config\plugins\research-drawing-assistant`（外部独立科研绘图插件目录：严格只读，插件开发与自动化测试严禁写入或修改）
 
 ## 4. 单文件行数硬上限与仓库禁令
 

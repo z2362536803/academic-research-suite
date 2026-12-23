@@ -1,13 +1,13 @@
 ---
 name: research-workflow
-description: "M1+M2 学术科研工作流统一单能力路由入口：按需路由至 M1 文献检索/下载/MinerU 解析/Zotero 本地读写能力，或 M2 四个受控学术研究/初筛/写作/审稿薄桥接（ars-deep-research、ars-sr-screener、ars-academic-paper、ars-paper-reviewer），严格执行 M1 四条硬门禁与人工确认交接停止点。"
+description: "M1+M2+M3 学术科研工作流统一单能力路由入口：按需路由至 M1 检索/下载/MinerU/Zotero、M2 四个受控学术桥接技能与 M3 精读卡片矩阵、双层只读引文核验及显式授权异构交叉审稿，继续禁用全自动无人值守 academic-pipeline。"
 ---
 
-# 科研工作流（M1+M2 统一单能力路由入口）
+# 科研工作流（M1+M2+M3 统一单能力路由入口）
 
-本技能是 Academic Research Suite（`v0.3.1` · M2）的统一调度与合规入口。插件保持 **0 常驻 MCP**，仅根据当前单步科研需求按需路由至对应技能或纯标准库工具，绝不自动串联多阶段流程，严禁越权调用未启用阶段的能力。
+本技能是 Academic Research Suite（`v0.4.0` · M3）的统一调度与合规入口。插件保持 **0 常驻 MCP**，采用「阶段内高效执行 + 关键风险路口人工拍板」原则，继续禁用全自动无人值守 `academic-pipeline`。
 
-## 能力路由表（M1 + M2 单能力分发）
+## 能力路由表（M1 + M2 + M3 按需分发）
 
 | 阶段 | 用户需求 | 路由目标 | 调用方式 / 边界说明 |
 | --- | --- | --- | --- |
@@ -16,10 +16,12 @@ description: "M1+M2 学术科研工作流统一单能力路由入口：按需路
 | M1 | 将已验真本地 PDF 解析为 Markdown | `tools/mineru_cloud.py` | 经用户明确确认后调用已安装插件根目录 `<PLUGIN_ROOT>\tools\mineru_cloud.py` 输出 `full.md` |
 | M1 | 查询本地 Zotero 10 题录、笔记、正文或附件路径 | `zotero-cli` | 严格在 `$env:ZOTERO_LOCAL = 'true'` 下执行只读子命令 |
 | M1 | 将论文题录与 PDF 写入本地 Zotero 10 Desktop | `ego-zotero-connector` | 通过 `ego lite` 内置 Zotero Connector 写入 `http://127.0.0.1:23119` |
-| M2 | 文献综述框架探讨、苏格拉底式研究梳理与人工核查清单 | `ars-deep-research` | 先运行随包 `tools/upstream_ars_verify.py --skill ars-deep-research --json`，仅执行允许白名单模式 |
+| M2/M3 | 文献综述梳理、分片抽卡片与参数对比矩阵 | `ars-deep-research` + `tools/reading_cards.py` | 先运行 `tools/upstream_ars_verify.py --skill ars-deep-research --json`；多篇精读使用 `reading_cards.py`（`init-manifest` / `audit` / `matrix`） |
 | M2 | 系统综述纳排协议制定与小样本单评者摘要初筛 | `ars-sr-screener` | 仅允许 `protocol` / `quick` 模式；禁止规模化双盲批处理与上游脚本 |
-| M2 | 学术论文规划、撰写、修改、审稿回复审计与纯文本格式指南 | `ars-academic-paper` | 仅执行白名单 11 种模式；引用检查仅输出人工复核建议清单 |
-| M2 | 多视角同行评审模拟、方法学审查、复审与引导式审稿 | `ars-paper-reviewer` | 仅执行白名单 5 种纯提示词模式；全面禁用 `calibration` 跨模型档位 |
+| M2/M3 | 学术论文规划、撰写、修稿与双层只读引文核验 | `ars-academic-paper` + `tools/citation_gate.py` | 白名单 11 种模式；引文核验默认离线查本地 Zotero/卡片，仅经用户明确同意加 `--online` 查 Crossref/OpenAlex 元数据，绝不私自改稿 |
+| M3 | 分图种三路口科研制图桥接、只读预检与图表账本 1:1 审计 | `rda-figure-bridge` + `tools/rda_bridge_probe.py` | 按写前数据/实物立骨（⑤ Origin / ⑥ Python / ④ 实物转绘 / ② 文献截图提数）、细纲或方法段后以文定图（⑦ Visio / ③ 文生图 / ① 转可编辑）、定稿后图文摘要与返修三路口协同调用本机独立插件 `research-drawing-assistant`（零源码混入、严格只读保留原作者署名） |
+| M3 | 期刊范文分轨立标、去 AI 味/反防御双轨改写、科研制图做减法与改稿 1:1 保真硬检 | `sci-writing-craft` + `tools/writing_style_check.py` | 支持工作区规范自举、1份投稿指南+1至3篇范文立标、看图倒序成文、双轨洗稿（`audit` 硬错误清零 + `compare` 5 类纯正文引文与数值保真）及投稿前主附文/Excel/双盲巡检 |
+| M2/M3 | 同行评审模拟、复审与显式授权异构交叉审稿 | `ars-paper-reviewer` | 白名单 6 种模式（含默认关闭的 `cross-review`：仅适用于作者自研未投稿稿件且须单次显式同意调用 AGY 异构模型或本机 Codex CLI——须如实告知 Codex 会将待审内容发往 OpenAI 云端推理；帮期刊审稿的第三方双盲保密稿件无论是否脱敏，一律严禁外发至外部模型；禁用上游 `calibration`） |
 
 > `<PLUGIN_ROOT>` 指当前已安装插件的根目录（通常为 `C:\Users\Administrator\.gemini\config\plugins\academic-research-suite`，也可由当前 `SKILL.md` 所在路径向上两级解析；在源码仓开发测试时对应 `plugin` 目录）。
 
@@ -48,7 +50,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 - 单文件受 MinerU 云端 **200 页 / 200 MB** 上限约束；支持 `--ocr`、`--force` 与 `--json` 结构化输出：
 
 ```powershell
-# 未配置时先按 README「MinerU 云端解析配置」使用 Read-Host -AsSecureString 一次性写入用户环境变量；当前会话已有值时自动跳过
+# 未配置时先按 README「MinerU 云端解析配置」通过剪贴板（Get-Clipboard）一次性写入用户环境变量；当前会话已有值时自动跳过
 if (-not $env:MINERU_API_TOKEN) { Set-Item Env:MINERU_API_TOKEN ([Environment]::GetEnvironmentVariable('MINERU_API_TOKEN', 'User')) }
 & 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B "<PLUGIN_ROOT>\tools\mineru_cloud.py" 'D:\ego-skills\downloads\sample.pdf' -o 'D:\ars-outputs\mineru' --ocr --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -77,14 +79,17 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 - 须遵守的 M1 硬门禁：<对应门禁条款：双字段验真 / MinerU 上传单独确认 / Zotero 本地读写隔离 / AGPL 隔离>
 - 下一步：请确认是否执行上述 M1 步骤；完成后再由您指示继续当前 M2 任务。
 ```
-3. **多篇精读控上下文与调研收尾入库建议**：
-   - 精读 `>= 5` 篇已解析 `full.md` 时，须遵守 `ars-deep-research` 的分片抽卡片规程（先写本次纳入清单并落盘 1–2 KB 结构化卡片，再按清单精确读卡写直白综述、严禁通配符混读旧卡，过程与合规台账放附录），在用户主动启用 `/swarm` 或明确同意分片时可大幅降低上下文成本；
+3. **多篇精读卡片矩阵与调研收尾入库建议**：
+   - 精读 `>= 5` 篇已解析 `full.md` 时，须遵守 `ars-deep-research` 的分片抽卡片规程，并使用 `<PLUGIN_ROOT>\tools\reading_cards.py`（`init-manifest` → 落盘 1–2 KB 结构化卡片 → `audit` 校验 1:1 齐全与分组篇数一致 → `matrix` 生成 Markdown 矩阵与 CSV），严禁通配符混读旧卡；在用户主动启用 `/swarm` 或明确同意分片时可大幅降低上下文成本；
    - 文献精读与综述产出完成后，可主动提醒用户是否将核心论文经 `ego-zotero-connector` 写入本地 Zotero 10 指定已有分类（仍须经用户确认分类与篇目范围后再执行单步 M1 动作）。
-4. **M2 禁用红线与非商业约束**：
-   - 显式排除 `academic-pipeline`；全面禁止执行上游 Python/JS/shell 脚本、禁止上游子代理自动派发、禁止 `ARS_CROSS_MODEL` 外部跨模型传输及 `calibration` 模式；
-   - 如实告知用户当前输入的材料**仅在当前 AGY 环境内处理：默认由当前会话模型处理；若用户主动启用 `/swarm` 或明确同意，分片精读卡片由同一 AGY 环境内用户选定的工作模型处理，并在文末附录如实注明实际参与的模型；绝不向任何外部跨模型服务（含 `ARS_CROSS_MODEL`）静默传输**；
+4. **M3 启用能力、异构交叉审稿与禁用红线**：
+   - **已启用 M3 能力**：结构化精读卡片与矩阵 CLI（`tools/reading_cards.py`）、双层只读引文核验 CLI（`tools/citation_gate.py`，默认纯离线查本地 Zotero/卡片，仅经用户明确同意加 `--online` 发送 DOI/标题元数据查 Crossref/OpenAlex）、分图种三路口科研制图协同与图表账本审计 CLI（`rda-figure-bridge` + `tools/rda_bridge_probe.py`，只读探测并按路口协同本机独立插件 `research-drawing-assistant`，强制隔离定量实测数据与生成式生图/截图近似提取值）、实刊文风对齐与改稿 1:1 保真体检 CLI（`sci-writing-craft` + `tools/writing_style_check.py`，纯离线只读扫描与前后对账）、受控异构交叉审稿（`ars-paper-reviewer` 的 `cross-review` 模式，默认关闭，仅适用于作者自研未投稿稿件且须单次显式同意调用 AGY 异构模型或本机 Codex CLI 只读评审；**通过 `oil-delegate` 调用本机 Codex CLI 时待审内容会被发送到 OpenAI 云端进行推理（并非纯离线本地运行），必须在单次征求用户同意时如实告知**；**帮期刊审稿的第三方双盲保密稿件无论是否脱敏，一律严禁外发至外部模型**）。
+   - **继续禁用的红线**：显式排除全自动无人值守 `academic-pipeline`；全面禁止执行上游 Python/JS/shell 脚本、禁止上游子代理自动派发、禁止上游 `ARS_CROSS_MODEL` 静默跨模型传输及上游 `calibration` 模式；
+   - **数据处理归属**：默认仅由当前 AGY 会话模型处理；若用户主动启用 `/swarm`、明确同意 AGY 同环境分片读卡、或在 `cross-review` 模式下单次显式授权调用 AGY 异构模型 / 本机 Codex CLI（调用 Codex CLI 会将待审内容发送至 OpenAI 云端推理，并非纯离线本地运行，须在征求同意时如实告知），须在文末附录或评审报告中如实注明实际参与的模型，绝不向任何未获授权的外部服务（含 `ARS_CROSS_MODEL`）静默传输；
    - 本地稀疏检出的上游参考资料（`Imbad0202/academic-research-skills` `v3.24.5`）遵循 `CC-BY-NC 4.0`，仅限个人博士科研非商业使用，按原样（as-is）提供且无担保、无背书。
 
-## 暂未启用边界（严禁越界承诺）
+## Orca 科研机器人（`antigravity` 底座）协同边界
 
-- **M3 暂未启用**：四阶段全自动无人值守流水线编排（含 `academic-pipeline`）、自动化结构化精读批处理与学术写作双层引文核验在 M2 均**暂未启用**。
+- 当本插件由 Orca 持久化科研机器人（`--agent antigravity`）调用时，可直接复用全部 M1/M2/M3 技能与工具；机器人日常仅在用户指定的科研工作区执行任务，严禁修改插件源码仓或 `D:\ego-skills`。
+- 文献检索、摘要初筛、读卡片与生成矩阵、起草正文与离线引文核验可在单阶段内连续推进；**校园网闭源 PDF 下载、MinerU 云端上传、写入 Zotero 正式分类、开启 `--online` 联网引文核验与 `cross-review` 异构交叉审稿**，仍须在关键路口停下等待用户确认。
+- **继续禁用项**：四阶段全自动无人值守串联（`academic-pipeline`）在 M3 仍**继续禁用**。

@@ -4,6 +4,8 @@
 from __future__ import annotations
 import argparse, http.client, importlib.util, json, os, re, sys, time, urllib.parse
 
+sys.dont_write_bytecode = True
+
 MAX_PDF_BYTES, MAX_BATCH_SIZE, DEFAULT_BATCH_SIZE = 200 * 1024 * 1024, 50, 20
 DEFAULT_POLL_INTERVAL, DEFAULT_TIMEOUT = 5.0, 600.0
 MINERU_API_HOST, MINERU_API_PORT, CHUNK_SIZE = "mineru.net", 443, 65536
@@ -323,14 +325,11 @@ def main(argv: list[str] | None = None) -> int:
                                is_ocr=args.ocr, recursive=args.recursive, batch_size=args.batch_size,
                                poll_interval=args.poll_interval, timeout=args.timeout, force=args.force)
     except MinerUError as exc:
-        msg = ("未配置有效的 MinerU API Token（禁止使用占位符，请填写官网完整 JWT 格式 Token）。请配置：\n"
-               "1. 跨目录复用（推荐，掩码交互输入不留命令历史，写入用户环境变量并同步当前会话）：\n"
-               "   $tok = (New-Object System.Net.NetworkCredential('', (Read-Host '请粘贴 MinerU 官网完整 JWT Token' -AsSecureString))).Password\n"
-               "   [Environment]::SetEnvironmentVariable('MINERU_API_TOKEN', $tok, 'User')\n"
-               "   Set-Item Env:MINERU_API_TOKEN ([Environment]::GetEnvironmentVariable('MINERU_API_TOKEN', 'User'))\n"
-               "   Remove-Variable tok\n"
-               "2. 当前 PowerShell 会话临时生效（掩码交互输入）：\n"
-               "   Set-Item Env:MINERU_API_TOKEN (New-Object System.Net.NetworkCredential('', (Read-Host '请粘贴 MinerU 官网完整 JWT Token' -AsSecureString))).Password\n"
+        msg = ("未配置有效的 MinerU API Token（禁止使用占位符，请填写官网完整 JWT 格式 Token）。请先 Ctrl+C 复制官网完整 JWT Token，确认剪贴板非空并建议关闭 Windows 剪贴板历史/云同步以免凭据残留，再配置：\n"
+               "1. 跨目录复用（推荐，从剪贴板读取不留命令历史，写入用户环境变量、同步当前会话并用 Set-Clipboard '' 清空剪贴板）：\n"
+               "   if ($tok = ([string](Get-Clipboard -Raw)).Trim()) { [Environment]::SetEnvironmentVariable('MINERU_API_TOKEN', $tok, 'User'); Set-Item Env:MINERU_API_TOKEN ([Environment]::GetEnvironmentVariable('MINERU_API_TOKEN', 'User')); Set-Clipboard '' }\n"
+               "2. 当前 PowerShell 会话临时生效（从剪贴板读取并清空剪贴板）：\n"
+               "   if ($tok = ([string](Get-Clipboard -Raw)).Trim()) { Set-Item Env:MINERU_API_TOKEN $tok; Set-Clipboard '' }\n"
                "3. 配置文件：传入 --env-file <路径>（或在工作目录放 .env，切勿提交至 Git）"
                if exc.error_code in ("TOKEN_MISSING", "TOKEN_INVALID") else f"[{exc.error_code}] {exc.message}")
         print(msg, file=sys.stderr); return 2

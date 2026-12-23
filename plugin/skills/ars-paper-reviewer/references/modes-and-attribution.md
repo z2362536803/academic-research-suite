@@ -1,6 +1,6 @@
 # `ars-paper-reviewer` 模式对照与合规署名说明
 
-本文件为 `Academic Research Suite`（M2）独立编写的 **MIT** 适配参考文档，**未复制上游** `CC-BY-NC 4.0` 原文或模板内容。
+本文件为 `Academic Research Suite`（M3）独立编写的 **MIT** 适配参考文档，**未复制上游** `CC-BY-NC 4.0` 原文或模板内容。
 
 ## 1. 模式白名单与禁用模式对照表
 
@@ -11,10 +11,11 @@
 | 允许 | `full` | 纯提示词多视角审稿，不运行任何脚本或外部索引核查 |
 | 允许 | `re-review` | 逐条对照修稿说明与新版手稿执行复审 |
 | 允许 | `guided` | 由用户指定审稿目标、期刊取向或重点章节的引导式审稿 |
-| 禁用 | `calibration` | 两档校准模式均启用外部跨模型传输，M2 全面禁用 |
-| 禁用 | `cross-model-reviewer` | M2 全面禁用 `ARS_CROSS_MODEL` 外部模型联合审稿 |
-| 禁用 | `panel-script-verification` | M2 全面禁用审稿委员会脚本化校验流程 |
-| 禁用 | `academic-pipeline` | M3 阶段全自动流水线在 M2 显式排除 |
+| 允许 | `cross-review` | 受控异构交叉审稿（默认关闭、显式授权启用）：仅适用于作者自研未投稿稿件且须单次显式同意，仅限 AGY 内异构模型与本机 Codex CLI（`oil-delegate --runner codex --role review` 只读评审角色；调用 Codex CLI 时待审内容会被发送至 OpenAI 云端进行推理，并非纯离线本地运行，须在单次征求同意时如实告知）；帮期刊审稿的第三方双盲保密稿件无论是否脱敏，一律严禁外发至外部模型；须写明实际参与模型并汇总「双模型共识硬伤 / 分歧项 / 修改优先级」 |
+| 禁用 | `calibration` | 上游两档校准模式（含 `calibration_mode_protocol.md`）继续全面禁用 |
+| 禁用 | `cross-model-reviewer` | 继续全面禁用 `ARS_CROSS_MODEL` 上游外部模型静默传输 |
+| 禁用 | `panel-script-verification` | 继续全面禁用审稿委员会脚本化校验流程 |
+| 禁用 | `academic-pipeline` | 全自动无人值守 `academic-pipeline` 继续禁用 |
 | 禁用 | `/ars-review` 与验证脚本 | 严禁运行 `verify_panel_recommendations.py` 等脚本或调用 `/ars-review` |
 
 ## 2. 上游只读参考文件清单

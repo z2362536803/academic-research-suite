@@ -158,7 +158,7 @@ class TestM2UpgradeAndRuntime(unittest.TestCase):
             self.assertEqual(up.returncode, 0, up.stderr)
             self.assertEqual(run_py(CHECK_GATES, "--plugin-dir", str(tgt)).returncode, 0)
             pmeta = json.loads((tgt / "plugin.json").read_text(encoding="utf-8"))
-            self.assertEqual(pmeta["version"], "0.3.1")
+            self.assertEqual(pmeta["version"], "0.4.0")
             self.assertTrue((tgt / "skills" / "ars-deep-research" / "references" / "reading-and-report-guide.md").is_file())
             for slug in EXPECTED_SKILL_COUNTS:
                 self.assertTrue((tgt / "skills" / slug / "SKILL.md").is_file())
@@ -290,9 +290,9 @@ class TestM2UpgradeAndRuntime(unittest.TestCase):
                 self.assertEqual(len(payload["readable_files"]), expected_count)
                 self.assertTrue(all(os.path.isabs(p) and os.path.isfile(p) for p in payload["readable_files"]))
 
-    def test_m1_gate_boundaries_and_router_in_v031_plugin(self) -> None:
+    def test_m1_gate_boundaries_and_router_in_v040_plugin(self) -> None:
         pmeta = json.loads((REPO_PLUGIN / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(pmeta["version"], "0.3.1")
+        self.assertEqual(pmeta["version"], "0.4.0")
         self.assertEqual(len(pmeta["suggestedPrompts"]), 3)
         for prompt in pmeta["suggestedPrompts"]:
             self.assertFalse("ego-literature-download" in prompt and "MinerU" in prompt)
@@ -301,7 +301,7 @@ class TestM2UpgradeAndRuntime(unittest.TestCase):
         for required in (
             "doi_match == true", "title_match == true", "doi_evidence", "MINERU_API_TOKEN", "Windows 用户环境变量",
             "ZOTERO_LOCAL", "zotero-cli plugin", "<PLUGIN_ROOT>\\tools\\mineru_cloud.py", "upstream_ars_verify.py",
-            "[M1 交接请求 — 已暂停，等待您确认]", "academic-pipeline", "ARS_CROSS_MODEL", "M3 暂未启用",
+            "[M1 交接请求 — 已暂停，等待您确认]", "academic-pipeline", "ARS_CROSS_MODEL", "无人值守",
             "分片抽卡片", "ego-zotero-connector", *EXPECTED_SKILL_COUNTS.keys(),
         ):
             self.assertIn(required, router, f"Missing router boundary clause: {required}")

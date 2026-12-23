@@ -1,33 +1,42 @@
-# Academic Research Suite (`v0.3.1` · M2)
+# Academic Research Suite (`v0.4.0` · M3)
 
-## 插件定位与 M2 能力边界
+## 插件定位与 M3 能力边界
 
-Academic Research Suite 是面向日常学术科研场景的轻量插件套件，坚持 **0 常驻 MCP 服务**的省上下文设计：仅在任务需要时加载对应技能，并按需调用本地 CLI 或纯 Python 3.12 标准库工具脚本。
+Academic Research Suite 是面向日常学术科研场景与 Orca 持久化科研机器人（`antigravity` 底座）的轻量插件套件，坚持 **0 常驻 MCP 服务**的省上下文设计：仅在任务需要时加载对应技能，并按需调用本地 CLI 或纯 Python 3.12 标准库工具脚本（全部随包工具已内建 `sys.dont_write_bytecode = True`，避免在已安装插件目录生成 `__pycache__`）。
 
-### M2 已启用能力（9 个技能 + 5 个纯标准库工具模块）
+### M3 已启用能力（11 个技能 + 12 个纯标准库工具模块）
 
-- **9 个技能（`plugin/skills/`）**：
-  1. `research-workflow`：M1+M2 统一单能力路由入口，将单步科研需求分发至对应 M1/M2 技能或本地工具，并强制执行 M1 四条硬门禁与人工确认交接停止点。
+- **11 个技能（`plugin/skills/`）**：
+  1. `research-workflow`：M1+M2+M3 统一单能力路由入口，遵循「阶段内高效执行 + 关键路口人工拍板」，强制执行 M1 四条硬门禁与人工确认交接停止点。
   2. `paper-search-cli`：绑定本地 `paper-search.exe` 多源学术检索 CLI（支持 25 个学术数据源）。
-  3. `ego-literature-download`：绑定 D 盘 `ego lite` 机构权限 PDF 下载桥与校园网防封闸门。
+  3. `ego-literature-download`：绑定 D 盘 `ego lite` 机构权限 PDF 下载桥、校园网防封闸门与单字段主动首页核验确认卡。
   4. `ego-zotero-connector`：绑定本地 `ego lite` Zotero Connector 编程式入库与 PDF 核验（仅写入本机 Zotero 10 Desktop）。
   5. `zotero-cli`：绑定本地 `zotero-cli.exe` 只读检索、读文与路径查询（严格本地模式与 AGPL 隔离）。
-  6. `ars-deep-research`：M2 受控薄桥接，聚焦文献探讨、研究框架梳理与人工复核清单（白名单 7 种模式；内置多篇 `full.md` 分片卡片精读与直白报告/附录分离规范）。
-  7. `ars-sr-screener`：M2 受控薄桥接，聚焦系统综述纳排协议制定（`protocol`）与小样本单评者初筛（`quick`）。
-  8. `ars-academic-paper`：M2 受控薄桥接，聚焦论文大纲、撰写、修改、审稿回复审计与纯文本格式转换指南（白名单 11 种模式）。
-  9. `ars-paper-reviewer`：M2 受控薄桥接，聚焦多视角审稿、方法学评估、复审与引导式审稿（白名单 5 种模式）。
-- **5 个纯 Python 3.12 标准库工具模块（`plugin/tools/`）**：
+  6. `ars-deep-research`：受控文献研究薄桥接（白名单 7 种模式；内置多篇 `full.md` 分片卡片精读、直白报告/附录分离规范，并对接 `tools/reading_cards.py`）。
+  7. `ars-sr-screener`：受控系统综述薄桥接，聚焦纳排协议制定（`protocol`）与小样本单评者初筛（`quick`）。
+  8. `ars-academic-paper`：受控学术写作薄桥接（白名单 11 种模式；对接 `tools/citation_gate.py` 双层只读引文核验与自研稿件显式确认 `cross-review` 预审）。
+  9. `ars-paper-reviewer`：受控同行评审薄桥接（白名单 6 种模式；含默认关闭、显式授权启用的 `cross-review` AGY+Codex 异构交叉审稿）。
+  10. `sci-writing-craft`：原生 MIT 实刊文风对齐、反防御性写作、科研制图做减法与确定性体检技能（6 种受控模式，对接 `tools/writing_style_check.py`）。
+  11. `rda-figure-bridge`：分图种三路口科研制图协同与图表账本桥接技能（对接本机独立插件 `research-drawing-assistant` 七项制图能力与 `tools/rda_bridge_probe.py`，保持 0 常驻 MCP 与零源码混入）。
+- **12 个纯 Python 3.12 标准库工具模块（`plugin/tools/`）**：
   1. `tools/mineru_cloud.py`：MinerU 云端 PDF 解析 CLI（单文件或目录批量解析为 `full.md` + `mineru_manifest.json`）。
   2. `tools/mineru_archive.py`：MinerU 结果压缩包安全校验、防 Zip Slip/Zip Bomb 解压与原子发布辅助模块。
   3. `tools/mineru_inputs.py`：Windows 路径段安全校验、ZIP 中央目录预检、代理校验与脱敏辅助模块。
   4. `tools/upstream_ars_manifest.py`：锁定上游 `v3.24.5` 的 42 文件只读元数据与原始字节 SHA-256 清单。
   5. `tools/upstream_ars_verify.py`：随包离线只读运行时核验器，支持跨任意工作目录与中文/空格路径校验上游 42 文件全闭包。
+  6. `tools/reading_cards.py`：精读卡片清单初始化（`init-manifest`）、1:1 齐全与分组篇数核验（`audit`）及 Markdown/CSV 对比矩阵生成（`matrix`）。
+  7. `tools/citation_extract.py`：面向 `.md` / `.tex` / `.bib` 稿件的参考文献提取、DOI/arXiv 规范化与元数据冲突比对模块。
+  8. `tools/citation_gate.py`：双层只读引文核验 CLI（默认离线查本地 Zotero 10 与本地卡片清单；仅显式加 `--online` 发送 DOI/标题元数据查 Crossref/OpenAlex，绝不改稿）。
+  9. `tools/writing_carrier_io.py`：面向 `.md` / `.tex` / `.docx` / `.xlsx` 的纯标准库安全只读解析器（含 OOXML 压缩比与实体防爆预检）与 4 类非散文元素掩码模块。
+  10. `tools/writing_fidelity_rules.py`：纯正文 5 类引文区间展开提取、带符号数值与图表引用 1:1 对账、分章节句式剖析与主附文双盲巡检规则模块。
+  11. `tools/writing_style_check.py`：确定性学术文风硬检（`audit`）、改稿前后 1:1 保真比对（`compare`）、范文基线剖析（`ref-profile`）与投稿前巡检（`submission-check`）CLI。
+  12. `tools/rda_bridge_probe.py`：面向本机 `research-drawing-assistant` 的纯只读就绪与署名完整性探针（`probe`）、三路口合规分流校验（`route`）及 `MANUSCRIPT-CONTEXT.md` 图表账本与论文正文 1:1 闭合审计（`audit-ledger`）CLI。
 
-### M2 受控边界与 M3 暂未启用说明
+### M3 受控边界与继续禁用项
 
-- **M2 显式关闭的能力**：显式排除 `academic-pipeline`；全面禁止执行上游 Python/JS/shell 脚本、禁止上游子代理自动派发、禁止 `ARS_CROSS_MODEL` 外部跨模型传输、禁止 `calibration` 跨模型审稿模式及大规模双盲自动筛选批处理。
-- **M1+M2 人工确认交接**：凡 M2 任务涉及文献检索、PDF 下载、MinerU 云端解析或 Zotero 本地读写，必须先暂停并输出标准 M1 交接请求，经用户确认后再执行对应单步 M1 动作，绝不自动串联。
-- **M3（暂未启用）**：四阶段全自动无人值守编排、自动化结构化精读批处理以及学术写作双层引文核验闸门在 M2 均**暂未启用**。
+- **继续禁用的能力**：显式排除全自动无人值守四阶段串联（`academic-pipeline`）；全面禁止执行上游 Python/JS/shell 脚本、禁止上游子代理自动派发、禁止上游 `ARS_CROSS_MODEL` 静默传输、禁止上游 `calibration` 模式及大规模双盲自动筛选批处理。
+- **受控异构交叉审稿红线**：`ars-paper-reviewer` 的 `cross-review` 模式默认关闭，仅在用户单次显式同意后对自研未投稿稿件调用 AGY 异构模型与本机 Codex 只读评审；**严禁将帮期刊审稿的第三方双盲保密稿件外发至外部模型**。
+- **人工确认交接**：凡涉及校园网 PDF 下载、MinerU 云端上传、Zotero 本地写入、开启 `--online` 联网引文核验或 `cross-review` 异构交叉审稿，均须停下等待用户确认。
 
 ---
 
@@ -67,11 +76,12 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 - **PowerShell 5.1 配置与运行示例（安装后请使用已安装插件根目录下的 `tools\mineru_cloud.py`）**：
 
 ```powershell
-# 推荐（一劳永逸，掩码输入不留命令历史）：写入 Windows 用户环境变量并立即同步到当前会话（勿再执行占位符赋值）
-$tok = (New-Object System.Net.NetworkCredential('', (Read-Host '请粘贴 MinerU 官网完整 JWT Token' -AsSecureString))).Password
+# 推荐（一劳永逸，不留命令历史也不受长 JWT 粘贴截断影响）：先 Ctrl+C 复制官网完整 JWT Token 并确认剪贴板非空（建议关闭 Windows 剪贴板历史/云同步以免凭据残留），再写入 Windows 用户环境变量、同步当前会话并立即清空剪贴板
+$tok = ([string](Get-Clipboard -Raw)).Trim()
+if (-not $tok) { throw '剪贴板为空，请先复制官网完整 JWT Token' }
 [Environment]::SetEnvironmentVariable('MINERU_API_TOKEN', $tok, 'User')
 Set-Item Env:MINERU_API_TOKEN ([Environment]::GetEnvironmentVariable('MINERU_API_TOKEN', 'User'))
-Remove-Variable tok
+Set-Clipboard ''
 
 & 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\mineru_cloud.py' 'D:\ego-skills\downloads\sample.pdf' -o 'D:\ars-outputs\mineru' --ocr --json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -92,6 +102,38 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 - 下载闭源文献或向 Zotero 入库前，须先确认本机 `ego lite`（`ego-browser`）已完成对应学校门户 / WebVPN 或出版社登录态认证。
 - 使用 `ego-zotero-connector` 前，须确认 `ego lite` 已安装并启用 **Zotero Connector** 浏览器扩展，且已连接至本地 Zotero 10 Desktop。
 - 插件开发或自动化测试阶段，**严禁修改 `D:\ego-skills`** 目录内容。
+
+### 5. M3 实用工具与 Orca 科研机器人用法
+
+```powershell
+# 1. 精读卡片清单初始化、1:1 核验与对比矩阵生成
+& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\reading_cards.py' init-manifest --input papers.json --cards-dir cards --scaffold --json
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\reading_cards.py' audit --manifest cards\_manifest.json --json
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\reading_cards.py' matrix --manifest cards\_manifest.json --out-md matrix.md --out-csv matrix.csv --json
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# 2. 学术写作双层只读引文核验（默认纯离线；仅显式确认后加 --online 查 Crossref/OpenAlex 元数据）
+& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\citation_gate.py' draft.md --cards-manifest cards\_manifest.json --out citation_audit.md --json
+if ($LASTEXITCODE -ge 2) { exit $LASTEXITCODE }
+
+# 3. 实刊文风体检、改稿前后 1:1 保真比对与投稿前巡检（纯离线只读）
+& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\writing_style_check.py' audit draft.md --strict --json
+if ($LASTEXITCODE -ge 2) { exit $LASTEXITCODE }
+& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\writing_style_check.py' compare before.md after.md --json
+if ($LASTEXITCODE -ge 2) { exit $LASTEXITCODE }
+
+# 4. 科研绘图助手只读就绪探测与图表账本 1:1 闭合审计（零写入外部插件）
+& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\rda_bridge_probe.py' probe --json
+if ($LASTEXITCODE -ge 2) { exit $LASTEXITCODE }
+& 'C:\Users\Administrator\.local\bin\python3.12.exe' -I -B 'C:\Users\Administrator\.gemini\config\plugins\academic-research-suite\tools\rda_bridge_probe.py' audit-ledger MANUSCRIPT-CONTEXT.md --manuscript draft.md --fail-on-warn --json
+if ($LASTEXITCODE -ge 2) { exit $LASTEXITCODE }
+```
+
+- `citation_gate.py` 退出码语义：`0` = 全部核实无冲突；`1` = 存在未核实/冲突/0 引文（属于正常核验结论，需输出报告给用户）；`2` = 参数/路径/IO 异常。
+
+- **Orca 科研机器人（`--agent antigravity`）**：直接复用本插件目录全部技能与工具；机器人日常仅读写指定科研工作区，严禁改动本插件源码仓或 `D:\ego-skills`，并在闭源下载、MinerU 上传、Zotero 写入、联网引文核验与异构交叉审稿节点等待用户确认。
 
 ---
 
@@ -129,16 +171,23 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 ```text
 plugin/
-|-- plugin.json                                           # 插件清单 (v0.3.1)
-|-- README.md                                             # M2 使用、配置与合规说明
+|-- plugin.json                                           # 插件清单 (v0.4.0)
+|-- README.md                                             # M3 使用、配置与合规说明
 |-- tools/
 |   |-- mineru_cloud.py                                   # MinerU 云端解析 CLI
 |   |-- mineru_archive.py                                 # ZIP 安全解压与原子发布
 |   |-- mineru_inputs.py                                  # 路径校验、ZIP 预检与脱敏辅助
 |   |-- upstream_ars_manifest.py                          # 上游 v3.24.5 42 文件只读锁清单
-|   `-- upstream_ars_verify.py                            # 随包离线运行时全闭包核验器
+|   |-- upstream_ars_verify.py                            # 随包离线运行时全闭包核验器
+|   |-- reading_cards.py                                  # M3 精读卡片清单、核验与矩阵 CLI
+|   |-- citation_extract.py                               # M3 文献引用提取与元数据比对模块
+|   |-- citation_gate.py                                  # M3 双层只读引文核验 CLI
+|   |-- writing_carrier_io.py                             # M3 多载体安全只读读取与非散文掩码模块
+|   |-- writing_fidelity_rules.py                         # M3 5 类纯正文引文/数值保真与投稿巡检模块
+|   |-- writing_style_check.py                            # M3 确定性学术文风硬检与 1:1 保真对账 CLI
+|   `-- rda_bridge_probe.py                               # M3 科研绘图助手只读探针、三路口分流与图表账本审计 CLI
 `-- skills/
-    |-- research-workflow/SKILL.md                        # M1+M2 统一单能力路由入口
+    |-- research-workflow/SKILL.md                        # M1+M2+M3 统一单能力路由入口
     |-- paper-search-cli/SKILL.md                         # 多源文献检索 CLI
     |-- ego-literature-download/
     |   |-- SKILL.md                                      # 机构权限 PDF 下载
@@ -157,7 +206,14 @@ plugin/
     |-- ars-academic-paper/
     |   |-- SKILL.md                                      # M2 受控学术论文写作与修订桥接
     |   `-- references/modes-and-attribution.md           # 模式白名单、红线与署名说明
-    `-- ars-paper-reviewer/
-        |-- SKILL.md                                      # M2 受控学术审稿与复审桥接
-        `-- references/modes-and-attribution.md           # 模式白名单、红线与署名说明
+    |-- ars-paper-reviewer/
+    |   |-- SKILL.md                                      # M2 受控学术审稿与复审桥接
+    |   `-- references/modes-and-attribution.md           # 模式白名单、红线与署名说明
+    |-- sci-writing-craft/
+    |   |-- SKILL.md                                      # M3 原生实刊文风对齐与反防御体检技能
+    |   |-- references/style-and-anti-defense-rules.md    # 实刊语体规范、表达保护与反防御三步法
+    |   `-- references/reference-tracks-and-prompts.md    # 文献四轨解耦、四层记忆与三大提示词套件
+    `-- rda-figure-bridge/
+        |-- SKILL.md                                      # M3 分图种三路口科研制图协同与图表账本桥接技能
+        `-- references/checkpoints-and-ledger.md          # 三路口分流规程、图表账本模板与审计规则表
 ```
